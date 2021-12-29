@@ -1,0 +1,10 @@
+[package]
+name = "bevy_snake"
+version = "0.1.0"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+# ["trace", "trace_chrome"]
+bevy = { git = "https://github.com/bevyengine/bevy.git", rev = "3a9d5a63c980b4bd0d3c19d4bf2e652a1c351f1e" }
