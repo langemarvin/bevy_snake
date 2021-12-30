@@ -1,14 +1,29 @@
-use std::f32::consts::PI;
+pub mod collision;
 
-use bevy::{prelude::{Component, SystemLabel, KeyCode, Res, Query, Handle, Mesh, ResMut, Assets, Commands, OrthographicCameraBundle, FromWorld, Transform, GlobalTransform, BuildChildren, Color, OrthographicProjection}, input::Input, render::{render_resource::PrimitiveTopology, mesh::Indices}, pbr::{PbrBundle, StandardMaterial}, math::Vec3};
+use std::{f32::consts::PI, ops::{Range, Add}};
 
+use bevy::{
+    input::Input,
+    math::{Vec2, Vec3, Vec3Swizzles, Rect},
+    pbr::{PbrBundle, StandardMaterial},
+    prelude::{
+        shape::{self, Icosphere},
+        Assets, BuildChildren, Changed, Color, Commands, Component, Entity, FromWorld,
+        GlobalTransform, Handle, KeyCode, Mesh, OrthographicCameraBundle, OrthographicProjection,
+        Query, Res, ResMut, SystemLabel, Transform, With, Added, TextBundle, AssetServer, UiCameraBundle,
+    },
+    render::{mesh::Indices, render_resource::PrimitiveTopology}, text::{TextSection, Text, TextStyle}, ui::{Style, PositionType, Val}, core::Time,
+};
+use rand::Rng;
 
 #[derive(Component)]
 pub struct Snake {
     pub(self) elements: Vec<SnakeElement>,
     pub(self) body_mesh: Handle<Mesh>,
     pub(self) material: Handle<StandardMaterial>,
+    pub(self) speed: f32,
     pub(self) width: f32,
+    pub(self) change_length: f32,
 }
 
 struct SnakeElement {
@@ -26,7 +41,7 @@ impl SnakeElement {
             (
                 self.x + pos * self.direction.cos(),
                 self.y + pos * self.direction.sin(),
-                self.direction
+                self.direction,
             )
         } else {
             let r = 1f32 / self.curvature.abs();
@@ -37,7 +52,7 @@ impl SnakeElement {
                 (
                     x1 + r * (self.direction + PI * 0.5 - a).cos(),
                     y1 + r * (self.direction + PI * 0.5 - a).sin(),
-                    self.direction - a
+                    self.direction - a,
                 )
             } else {
                 let x1 = self.x + r * (self.direction + PI * 0.5).cos();
@@ -45,7 +60,7 @@ impl SnakeElement {
                 (
                     x1 + r * (self.direction - PI * 0.5 + a).cos(),
                     y1 + r * (self.direction - PI * 0.5 + a).sin(),
-                    self.direction + a
+                    self.direction + a,
                 )
             }
         }
@@ -55,16 +70,17 @@ impl SnakeElement {
 #[derive(SystemLabel, PartialEq, Eq, Hash, Debug, Clone)]
 pub struct MoveSnakesLabel;
 
-pub fn move_snakes(inputs: Res<Input<KeyCode>>, mut snakes: Query<&mut Snake>) {
-    let movement = 0.05f32;
+pub fn move_snakes(time: Res<Time>, inputs: Res<Input<KeyCode>>, mut snakes_query: Query<&mut Snake>) {
     let mut curvature = 0f32;
     if inputs.any_pressed([KeyCode::A, KeyCode::Left]) {
-        curvature -= 0.8;
+        curvature -= 1.;
     }
     if inputs.any_pressed([KeyCode::D, KeyCode::Right]) {
-        curvature += 0.8;
+        curvature += 1.;
     }
-    for mut snake in snakes.iter_mut() {
+    for mut snake in snakes_query.iter_mut() {
+        let movement = snake.speed * time.delta_seconds();
+        // Adjust head
         if let Some(head) = snake.elements.last_mut() {
             if head.curvature == curvature {
                 head.length += movement;
@@ -75,11 +91,15 @@ pub fn move_snakes(inputs: Res<Input<KeyCode>>, mut snakes: Query<&mut Snake>) {
                     x,
                     y,
                     curvature,
-                    direction
+                    direction,
                 })
             }
         }
-        let mut pos = movement * 0.5;
+        // Adjust snake length
+        let additional_change = snake.change_length.min(movement).max(-movement);
+        snake.change_length -= additional_change;
+        // Adjust tale
+        let mut pos = movement - additional_change;
         let mut dead_elements = 0;
         for tale in snake.elements.iter_mut() {
             if tale.length <= pos {
@@ -94,18 +114,13 @@ pub fn move_snakes(inputs: Res<Input<KeyCode>>, mut snakes: Query<&mut Snake>) {
                 break;
             }
         }
+        let dead_elements = dead_elements.min(snake.elements.len() - 1);
         snake.elements.drain(0..dead_elements);
     }
 }
 
-pub fn update_snake_color(mut materials: ResMut<Assets<StandardMaterial>>, snakes: Query<&Snake>) {
-    for snake in snakes.iter() {
-
-    }
-}
-
-pub fn update_snake_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes: Query<&Snake>) {
-    for snake in snakes.iter() {
+pub fn update_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes_query: Query<&Snake>) {
+    for snake in snakes_query.iter() {
         let width = snake.width;
         let mut positions: Vec<[f32; 3]> = Vec::new();
         // Tale
@@ -174,7 +189,7 @@ pub fn update_snake_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes: Query<&Snak
         let normals = vec![[0f32, 0f32, 1f32]; positions.len()];
         let uvs = vec![[1f32, 1f32]; positions.len()];
         let mut indices = Vec::with_capacity(positions.len());
-        for i in 1 .. positions.len() as u32 {
+        for i in 1..positions.len() as u32 {
             indices.push(i);
         }
         // Generate mesh
@@ -188,37 +203,55 @@ pub fn update_snake_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes: Query<&Snak
     }
 }
 
-pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let snake_mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleStrip));
-    let snake_material = materials.add(StandardMaterial {
-        base_color: Color::MIDNIGHT_BLUE,
-        unlit: true,
-        ..Default::default()
-    });
+
+#[derive(Debug, Default, Clone, Component)]
+pub struct Scoreboard(u32);
+
+pub fn update_scoreboard_text(mut scoreboard_query: Query<(&mut Text, &Scoreboard)>) {
+    for (mut text, scoreboard) in scoreboard_query.iter_mut() {
+        text.sections[1].value = format!("{}", scoreboard.0);
+    }
+}
+
+pub fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+) {
+    // Camera
     commands.spawn_bundle(OrthographicCameraBundle {
-        transform: Transform::from_xyz(0.0, 0.0, 8.0)
-            .looking_at(Vec3::ZERO, Vec3::Y),
+        transform: Transform::from_xyz(0.0, 0.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
         orthographic_projection: OrthographicProjection {
             scale: 0.01,
             ..Default::default()
         },
         ..OrthographicCameraBundle::new_3d()
     });
+
+    // Snake
+    let snake_mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleStrip));
+    let snake_material = materials.add(StandardMaterial {
+        base_color: Color::MIDNIGHT_BLUE,
+        unlit: true,
+        ..Default::default()
+    });
+
     commands
         .spawn()
         .insert(Snake {
-            elements: vec![
-                SnakeElement {
-                    length: 1.,
-                    x: 0.,
-                    y: 0.,
-                    curvature: 0.,
-                    direction: 0.,
-                }
-            ],
+            elements: vec![SnakeElement {
+                length: 1.,
+                x: 0.,
+                y: 0.,
+                curvature: 0.,
+                direction: 0.,
+            }],
             body_mesh: snake_mesh.clone(),
             material: snake_material.clone(),
-            width: 0.05
+            speed: 2.,
+            width: 0.05,
+            change_length: 0.0,
         })
         .insert(Transform::from_xyz(0., 0., 0.))
         .insert(GlobalTransform::default())
@@ -230,4 +263,150 @@ pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mater
                 ..Default::default()
             });
         });
+
+    // Ui
+    commands.spawn_bundle(UiCameraBundle::default());
+
+    // Scoreboard
+    let font = asset_server.load("fonts/FiraSans-Bold.ttf");
+
+    commands
+        .spawn_bundle(TextBundle {
+            text: Text {
+                sections: vec![
+                    TextSection {
+                        value: "Score: ".to_string(),
+                        style: TextStyle {
+                            font: font.clone(),
+                            font_size: 30.0,
+                            color: Color::rgb(0.4, 0.8, 0.8),
+                        },
+                    },
+                    TextSection {
+                        value: "".to_string(),
+                        style: TextStyle {
+                            font,
+                            font_size: 35.0,
+                            color: Color::rgb(0.4, 0.8, 0.8),
+                        },
+                    },
+                ],
+                ..Default::default()
+            },
+            style: Style {
+                position_type: PositionType::Absolute,
+                position: Rect {
+                    top: Val::Px(5.0),
+                    left: Val::Px(5.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .insert(Scoreboard::default());
+    
+}
+
+#[derive(Debug, Clone, Component)]
+pub struct Obstacle {
+    radius: f32,
+}
+
+#[derive(Debug, Clone, Component)]
+pub struct Growth {
+    pub length: f32,
+    pub width: f32,
+}
+
+#[derive(Debug, Clone, Component)]
+pub struct Points(pub i32);
+
+pub fn check_obstacles(
+    mut commands: Commands,
+    obstacle_query: Query<(Entity, &Transform, &Obstacle, Option<&Growth>, Option<&Points>)>,
+    mut snakes_query: Query<(&mut Snake, &Transform)>,
+    mut scoreboard_query: Query<&mut Scoreboard>,
+) {
+    for (mut snake, snake_transform) in snakes_query.iter_mut() {
+        if let Some(head) = snake.elements.last() {
+            let (x, y, _) = head.pos(head.length);
+            let pos = snake_transform.translation.xy().add(Vec2::new(x, y));
+            for (entity, transform, obstacle, growth, points) in obstacle_query.iter() {
+                let distance = pos.distance(transform.translation.xy());
+                if distance < snake.width + obstacle.radius {
+                    // Despawn obstacle
+                    commands.entity(entity).despawn();
+                    // Update snake
+                    if let Some(growth) = growth {
+                        snake.change_length += growth.length;
+                        snake.width = (snake.width + growth.width).max(0.02);
+                    }
+                    // Update scoreboard
+                    if let Some(points) = points {
+                        scoreboard_query.for_each_mut(|mut scoreboard| scoreboard.0 = (scoreboard.0 as i32 + points.0).max(0) as u32);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn spawn_obstacle(
+    mut commands: Commands, 
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    snakes_query: Query<(&Snake, &Transform)>,
+) {
+    const RANGE: Range<f32> = -2.0..2.0;
+    let mut rng = rand::thread_rng();
+    'attempt: for _ in 0..10 {
+        let x: f32 = rng.gen_range(RANGE);
+        let y: f32 = rng.gen_range(RANGE);
+        let obstacle_pos = Vec2::new(x, y);
+        for (snake, snake_transform) in snakes_query.iter() {
+            if let Some(head) = snake.elements.last() {
+                let (x, y, _) = head.pos(head.length);
+                let pos = snake_transform.translation.xy().add(Vec2::new(x, y));
+                if obstacle_pos.distance(pos) < 0.5 {
+                    continue 'attempt;
+                }
+            }
+        }
+        let strength: f32 = rng.gen_range(0.0..1.0);
+
+        let radius = (1.5 - strength) * 0.05;
+        let mesh = meshes.add(Mesh::from(Icosphere {
+            radius,
+            subdivisions: 5,
+        }));
+        let material = materials.add(StandardMaterial {
+            base_color: Color::rgb(1.0 - strength, 0., strength),
+            unlit: true,
+            ..Default::default()
+        });
+        let length_growth = (strength - 0.4) * 2.0;
+        let width_growth = (strength - 0.4) * 0.005;
+
+        let mut entity = commands.spawn();
+        entity.insert(Obstacle {
+            radius
+        });
+        entity.insert_bundle(PbrBundle {
+            mesh,
+            material,
+            transform: Transform::from_xyz(x, y, 0.),
+            ..Default::default()
+        });
+        entity.insert(Growth {
+            length: length_growth,
+            width: width_growth,
+        });
+        let changes_points: bool = rng.gen();
+        if changes_points {
+            entity.insert(Points(((strength - 0.2) * 2.).floor() as i32));
+        }
+        return;
+    }
+    println!("Unable to spawn obstacle");
 }
