@@ -1,76 +1,98 @@
-pub mod collision;
-
 use std::{f32::consts::PI, ops::{Range, Add}};
 
 use bevy::{
+    core::Time,
     input::Input,
-    math::{Vec2, Vec3, Vec3Swizzles, Rect},
+    math::{Rect, Vec2, Vec3, Vec3Swizzles},
     pbr::{PbrBundle, StandardMaterial},
     prelude::{
-        shape::{self, Icosphere},
-        Assets, BuildChildren, Changed, Color, Commands, Component, Entity, FromWorld,
-        GlobalTransform, Handle, KeyCode, Mesh, OrthographicCameraBundle, OrthographicProjection,
-        Query, Res, ResMut, SystemLabel, Transform, With, Added, TextBundle, AssetServer, UiCameraBundle,
+        shape::Icosphere, Assets, BuildChildren, Color, Commands, Component,
+        DespawnRecursiveExt, Entity, GlobalTransform, KeyCode, Mesh, OrthographicCameraBundle,
+        OrthographicProjection, Query, Res, ResMut, TextBundle, Transform, UiCameraBundle, State, Or, With,
     },
-    render::{mesh::Indices, render_resource::PrimitiveTopology}, text::{TextSection, Text, TextStyle}, ui::{Style, PositionType, Val}, core::Time,
+    render::{mesh::Indices, render_resource::PrimitiveTopology},
 };
 use rand::Rng;
 
-#[derive(Component)]
-pub struct Snake {
-    pub(self) elements: Vec<SnakeElement>,
-    pub(self) body_mesh: Handle<Mesh>,
-    pub(self) material: Handle<StandardMaterial>,
-    pub(self) speed: f32,
-    pub(self) width: f32,
-    pub(self) change_length: f32,
+use super::{Scoreboard, Snake, SnakeElement, GameState};
+
+#[derive(Debug, Clone, Component)]
+pub struct Obstacle {
+    radius: f32,
 }
 
-struct SnakeElement {
+#[derive(Debug, Clone, Component)]
+pub struct Growth {
     pub length: f32,
-    pub x: f32,
-    pub y: f32,
-    pub curvature: f32,
-    pub direction: f32,
+    pub width: f32,
 }
 
-impl SnakeElement {
-    #[inline]
-    fn pos(&self, pos: f32) -> (f32, f32, f32) {
-        if self.curvature == 0. {
-            (
-                self.x + pos * self.direction.cos(),
-                self.y + pos * self.direction.sin(),
-                self.direction,
-            )
-        } else {
-            let r = 1f32 / self.curvature.abs();
-            let a = (pos / (2. * PI * r)) * 2. * PI;
-            if self.curvature > 0. {
-                let x1 = self.x + r * (self.direction - PI * 0.5).cos();
-                let y1 = self.y + r * (self.direction - PI * 0.5).sin();
-                (
-                    x1 + r * (self.direction + PI * 0.5 - a).cos(),
-                    y1 + r * (self.direction + PI * 0.5 - a).sin(),
-                    self.direction - a,
-                )
-            } else {
-                let x1 = self.x + r * (self.direction + PI * 0.5).cos();
-                let y1 = self.y + r * (self.direction + PI * 0.5).sin();
-                (
-                    x1 + r * (self.direction - PI * 0.5 + a).cos(),
-                    y1 + r * (self.direction - PI * 0.5 + a).sin(),
-                    self.direction + a,
-                )
-            }
-        }
+#[derive(Debug, Clone, Component)]
+pub struct Points(pub i32);
+
+pub fn try_setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut scoreboard: ResMut<Scoreboard>,
+    entity_query: Query<(), Or<(With<Snake>, With<Obstacle>)>>
+) {
+    if entity_query.iter().next().is_some() {
+        return;
+    }
+    // Reset scoreboard
+    scoreboard.score = 0;
+
+    // Snake
+    let snake_mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleStrip));
+    let snake_material = materials.add(StandardMaterial {
+        base_color: Color::MIDNIGHT_BLUE,
+        unlit: true,
+        ..Default::default()
+    });
+
+    commands
+        .spawn()
+        .insert(Snake {
+            elements: vec![SnakeElement {
+                length: 1.,
+                x: 0.,
+                y: 0.,
+                curvature: 0.,
+                direction: 0.,
+            }],
+            body_mesh: snake_mesh.clone(),
+            material: snake_material.clone(),
+            speed: 2.,
+            width: 0.05,
+            change_length: 0.0,
+        })
+        .insert(Transform::from_xyz(0., 0., 0.))
+        .insert(GlobalTransform::default())
+        .with_children(|parent| {
+            parent.spawn_bundle(PbrBundle {
+                mesh: snake_mesh.clone_weak(),
+                material: snake_material.clone_weak(),
+                transform: Transform::from_xyz(0., 0., 0.),
+                ..Default::default()
+            });
+        });
+}
+
+pub fn teardown(
+    mut commands: Commands, 
+    entity_query: Query<Entity, Or<(With<Snake>, With<Obstacle>)>>
+) {
+    for entity in entity_query.iter() {
+        commands.entity(entity).despawn_recursive();
     }
 }
 
-#[derive(SystemLabel, PartialEq, Eq, Hash, Debug, Clone)]
-pub struct MoveSnakesLabel;
-
-pub fn move_snakes(time: Res<Time>, inputs: Res<Input<KeyCode>>, mut snakes_query: Query<&mut Snake>) {
+pub fn move_snakes(
+    time: Res<Time>,
+    inputs: ResMut<Input<KeyCode>>,
+    mut snakes_query: Query<&mut Snake>,
+) {
     let mut curvature = 0f32;
     if inputs.any_pressed([KeyCode::A, KeyCode::Left]) {
         curvature -= 1.;
@@ -96,7 +118,7 @@ pub fn move_snakes(time: Res<Time>, inputs: Res<Input<KeyCode>>, mut snakes_quer
             }
         }
         // Adjust snake length
-        let additional_change = snake.change_length.min(movement).max(-movement);
+        let additional_change = snake.change_length.min(movement / 2.).max(-movement / 2.);
         snake.change_length -= additional_change;
         // Adjust tale
         let mut pos = movement - additional_change;
@@ -203,135 +225,28 @@ pub fn update_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes_query: Query<&Snak
     }
 }
 
-
-#[derive(Debug, Default, Clone, Component)]
-pub struct Scoreboard(u32);
-
-pub fn update_scoreboard_text(mut scoreboard_query: Query<(&mut Text, &Scoreboard)>) {
-    for (mut text, scoreboard) in scoreboard_query.iter_mut() {
-        text.sections[1].value = format!("{}", scoreboard.0);
-    }
-}
-
-pub fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    asset_server: Res<AssetServer>,
-) {
-    // Camera
-    commands.spawn_bundle(OrthographicCameraBundle {
-        transform: Transform::from_xyz(0.0, 0.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
-        orthographic_projection: OrthographicProjection {
-            scale: 0.01,
-            ..Default::default()
-        },
-        ..OrthographicCameraBundle::new_3d()
-    });
-
-    // Snake
-    let snake_mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleStrip));
-    let snake_material = materials.add(StandardMaterial {
-        base_color: Color::MIDNIGHT_BLUE,
-        unlit: true,
-        ..Default::default()
-    });
-
-    commands
-        .spawn()
-        .insert(Snake {
-            elements: vec![SnakeElement {
-                length: 1.,
-                x: 0.,
-                y: 0.,
-                curvature: 0.,
-                direction: 0.,
-            }],
-            body_mesh: snake_mesh.clone(),
-            material: snake_material.clone(),
-            speed: 2.,
-            width: 0.05,
-            change_length: 0.0,
-        })
-        .insert(Transform::from_xyz(0., 0., 0.))
-        .insert(GlobalTransform::default())
-        .with_children(|parent| {
-            parent.spawn_bundle(PbrBundle {
-                mesh: snake_mesh.clone_weak(),
-                material: snake_material.clone_weak(),
-                transform: Transform::from_xyz(0., 0., 0.),
-                ..Default::default()
-            });
-        });
-
-    // Ui
-    commands.spawn_bundle(UiCameraBundle::default());
-
-    // Scoreboard
-    let font = asset_server.load("fonts/FiraSans-Bold.ttf");
-
-    commands
-        .spawn_bundle(TextBundle {
-            text: Text {
-                sections: vec![
-                    TextSection {
-                        value: "Score: ".to_string(),
-                        style: TextStyle {
-                            font: font.clone(),
-                            font_size: 30.0,
-                            color: Color::rgb(0.4, 0.8, 0.8),
-                        },
-                    },
-                    TextSection {
-                        value: "".to_string(),
-                        style: TextStyle {
-                            font,
-                            font_size: 35.0,
-                            color: Color::rgb(0.4, 0.8, 0.8),
-                        },
-                    },
-                ],
-                ..Default::default()
-            },
-            style: Style {
-                position_type: PositionType::Absolute,
-                position: Rect {
-                    top: Val::Px(5.0),
-                    left: Val::Px(5.0),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .insert(Scoreboard::default());
-    
-}
-
-#[derive(Debug, Clone, Component)]
-pub struct Obstacle {
-    radius: f32,
-}
-
-#[derive(Debug, Clone, Component)]
-pub struct Growth {
-    pub length: f32,
-    pub width: f32,
-}
-
-#[derive(Debug, Clone, Component)]
-pub struct Points(pub i32);
-
 pub fn check_obstacles(
     mut commands: Commands,
-    obstacle_query: Query<(Entity, &Transform, &Obstacle, Option<&Growth>, Option<&Points>)>,
+    mut state: ResMut<State<GameState>>,
+    obstacle_query: Query<(
+        Entity,
+        &Transform,
+        &Obstacle,
+        Option<&Growth>,
+        Option<&Points>,
+    )>,
     mut snakes_query: Query<(&mut Snake, &Transform)>,
-    mut scoreboard_query: Query<&mut Scoreboard>,
+    mut scoreboard: ResMut<Scoreboard>,
 ) {
+    let mut game_over = false;
+    let (min_x, max_x, min_y, max_y) = (-6.0, 6.0, -6.0, 6.0);
     for (mut snake, snake_transform) in snakes_query.iter_mut() {
         if let Some(head) = snake.elements.last() {
             let (x, y, _) = head.pos(head.length);
             let pos = snake_transform.translation.xy().add(Vec2::new(x, y));
+            if pos.x < min_x || pos.x > max_x || pos.y < min_y || pos.y > max_y {
+                game_over = true;
+            }
             for (entity, transform, obstacle, growth, points) in obstacle_query.iter() {
                 let distance = pos.distance(transform.translation.xy());
                 if distance < snake.width + obstacle.radius {
@@ -344,20 +259,27 @@ pub fn check_obstacles(
                     }
                     // Update scoreboard
                     if let Some(points) = points {
-                        scoreboard_query.for_each_mut(|mut scoreboard| scoreboard.0 = (scoreboard.0 as i32 + points.0).max(0) as u32);
+                        scoreboard.score = (scoreboard.score as i32 + points.0).max(0) as u32;
                     }
                 }
             }
         }
     }
+    if game_over {
+        state.overwrite_set(GameState::GameOver).expect("Game already over");
+    }
 }
 
 pub fn spawn_obstacle(
-    mut commands: Commands, 
+    state: Res<State<GameState>>,
+    mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     snakes_query: Query<(&Snake, &Transform)>,
 ) {
+    if !matches!(*state.current(), GameState::Playing) {
+        return;
+    }
     const RANGE: Range<f32> = -2.0..2.0;
     let mut rng = rand::thread_rng();
     'attempt: for _ in 0..10 {
@@ -385,13 +307,11 @@ pub fn spawn_obstacle(
             unlit: true,
             ..Default::default()
         });
-        let length_growth = (strength - 0.4) * 2.0;
-        let width_growth = (strength - 0.4) * 0.005;
+        let length_growth = (strength - 0.2) * 2.0;
+        let width_growth = (strength - 0.5) * 0.005;
 
         let mut entity = commands.spawn();
-        entity.insert(Obstacle {
-            radius
-        });
+        entity.insert(Obstacle { radius });
         entity.insert_bundle(PbrBundle {
             mesh,
             material,
@@ -402,11 +322,9 @@ pub fn spawn_obstacle(
             length: length_growth,
             width: width_growth,
         });
-        let changes_points: bool = rng.gen();
-        if changes_points {
-            entity.insert(Points(((strength - 0.2) * 2.).floor() as i32));
+        if strength > 0.5 {
+            entity.insert(Points(if strength > 0.8 { 2 } else { 1 }));
         }
-        return;
+        break;
     }
-    println!("Unable to spawn obstacle");
 }
