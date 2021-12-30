@@ -1,31 +1,23 @@
 pub mod collision;
-pub mod playing;
-pub mod pause;
 pub mod game_over;
+pub mod pause;
+pub mod playing;
 
-use std::{
-    f32::consts::PI,
-    ops::{Add, Range},
-};
+use std::f32::consts::PI;
 
 use bevy::{
-    core::{Time, Timer},
-    input::{Input, keyboard::KeyboardInput, ElementState},
-    math::{Rect, Vec2, Vec3, Vec3Swizzles},
-    pbr::{PbrBundle, StandardMaterial},
+    app::AppExit,
+    input::{keyboard::KeyboardInput, ElementState},
+    math::{Rect, Vec3},
+    pbr::StandardMaterial,
     prelude::{
-        shape::{self, Icosphere},
-        Added, AssetServer, Assets, BuildChildren, Changed, Color, Commands, Component,
-        DespawnRecursiveExt, Entity, FromWorld, GlobalTransform, Handle, KeyCode, Mesh,
-        OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, SystemLabel,
-        TextBundle, Transform, UiCameraBundle, Visibility, With, EventReader, EventWriter, State,
+        AssetServer, Color, Commands, Component, EventReader, EventWriter, Handle, KeyCode, Mesh,
+        OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State, SystemLabel,
+        TextBundle, Transform, UiCameraBundle, With,
     },
-    render::{mesh::Indices, render_resource::PrimitiveTopology},
     text::{Text, TextSection, TextStyle},
     ui::{PositionType, Style, Val},
-    utils::Instant, app::AppExit,
 };
-use rand::Rng;
 
 #[derive(Clone, Eq, PartialEq, Debug, Hash)]
 pub enum GameState {
@@ -174,7 +166,7 @@ pub fn handle_core_input(
                     }
                     _ => {
                         if key_code == KeyCode::Escape {
-                            app_exit_events.send(AppExit) 
+                            app_exit_events.send(AppExit)
                         } else {
                             state.set(GameState::Playing).expect("Unable to start game");
                         }

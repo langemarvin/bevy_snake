@@ -1,20 +1,22 @@
-use std::{f32::consts::PI, ops::{Range, Add}};
+use std::{
+    f32::consts::PI,
+    ops::{Add, Range},
+};
 
 use bevy::{
     core::Time,
     input::Input,
-    math::{Rect, Vec2, Vec3, Vec3Swizzles},
+    math::{Vec2, Vec3Swizzles},
     pbr::{PbrBundle, StandardMaterial},
     prelude::{
-        shape::Icosphere, Assets, BuildChildren, Color, Commands, Component,
-        DespawnRecursiveExt, Entity, GlobalTransform, KeyCode, Mesh, OrthographicCameraBundle,
-        OrthographicProjection, Query, Res, ResMut, TextBundle, Transform, UiCameraBundle, State, Or, With,
+        shape::Icosphere, Assets, BuildChildren, Color, Commands, Component, DespawnRecursiveExt,
+        Entity, GlobalTransform, KeyCode, Mesh, Or, Query, Res, ResMut, State, Transform, With,
     },
     render::{mesh::Indices, render_resource::PrimitiveTopology},
 };
 use rand::Rng;
 
-use super::{Scoreboard, Snake, SnakeElement, GameState};
+use super::{GameState, Scoreboard, Snake, SnakeElement};
 
 #[derive(Debug, Clone, Component)]
 pub struct Obstacle {
@@ -35,7 +37,7 @@ pub fn try_setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut scoreboard: ResMut<Scoreboard>,
-    entity_query: Query<(), Or<(With<Snake>, With<Obstacle>)>>
+    entity_query: Query<(), Or<(With<Snake>, With<Obstacle>)>>,
 ) {
     if entity_query.iter().next().is_some() {
         return;
@@ -80,8 +82,8 @@ pub fn try_setup(
 }
 
 pub fn teardown(
-    mut commands: Commands, 
-    entity_query: Query<Entity, Or<(With<Snake>, With<Obstacle>)>>
+    mut commands: Commands,
+    entity_query: Query<Entity, Or<(With<Snake>, With<Obstacle>)>>,
 ) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn_recursive();
@@ -239,7 +241,7 @@ pub fn check_obstacles(
     mut scoreboard: ResMut<Scoreboard>,
 ) {
     let mut game_over = false;
-    let (min_x, max_x, min_y, max_y) = (-6.0, 6.0, -6.0, 6.0);
+    let (min_x, max_x, min_y, max_y) = (-6.0, 6.0, -4.0, 4.0);
     for (mut snake, snake_transform) in snakes_query.iter_mut() {
         if let Some(head) = snake.elements.last() {
             let (x, y, _) = head.pos(head.length);
@@ -266,7 +268,9 @@ pub fn check_obstacles(
         }
     }
     if game_over {
-        state.overwrite_set(GameState::GameOver).expect("Game already over");
+        state
+            .overwrite_set(GameState::GameOver)
+            .expect("Game already over");
     }
 }
 
@@ -280,7 +284,7 @@ pub fn spawn_obstacle(
     if !matches!(*state.current(), GameState::Playing) {
         return;
     }
-    const RANGE: Range<f32> = -2.0..2.0;
+    const RANGE: Range<f32> = -3.0..3.0;
     let mut rng = rand::thread_rng();
     'attempt: for _ in 0..10 {
         let x: f32 = rng.gen_range(RANGE);
