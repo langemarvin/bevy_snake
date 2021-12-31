@@ -120,15 +120,15 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                         style: TextStyle {
                             font: font.clone(),
                             font_size: 30.0,
-                            color: Color::rgb(0.4, 0.8, 0.8),
+                            color: Color::rgb(0.9, 0.8, 0.9),
                         },
                     },
                     TextSection {
                         value: "".to_string(),
                         style: TextStyle {
                             font,
-                            font_size: 35.0,
-                            color: Color::rgb(0.4, 0.8, 0.8),
+                            font_size: 30.0,
+                            color:Color::rgb(0.9, 0.8, 0.9),
                         },
                     },
                 ],
@@ -166,11 +166,12 @@ pub fn handle_core_input(
                     }
                     _ => {
                         if key_code == KeyCode::Escape {
-                            app_exit_events.send(AppExit)
-                        } else {
+                            app_exit_events.send(AppExit);
+                            return;
+                        } else if key_code == KeyCode::Space {
                             state.set(GameState::Playing).expect("Unable to start game");
+                            return;
                         }
-                        return;
                     }
                 }
             }

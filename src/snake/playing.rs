@@ -12,7 +12,7 @@ use bevy::{
         shape::Icosphere, Assets, BuildChildren, Color, Commands, Component, DespawnRecursiveExt,
         Entity, GlobalTransform, KeyCode, Mesh, Or, Query, Res, ResMut, State, Transform, With,
     },
-    render::{mesh::Indices, render_resource::PrimitiveTopology},
+    render::{mesh::{Indices, VertexAttributeValues}, render_resource::PrimitiveTopology},
 };
 use rand::Rng;
 
@@ -146,7 +146,11 @@ pub fn move_snakes(
 pub fn update_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes_query: Query<&Snake>) {
     for snake in snakes_query.iter() {
         let width = snake.width;
-        let mut positions: Vec<[f32; 3]> = Vec::new();
+        let mesh = meshes.get_mut(&snake.body_mesh).unwrap();
+        let previous_len = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            .map(VertexAttributeValues::len)
+            .unwrap_or(100);
+        let mut positions: Vec<[f32; 3]> = Vec::with_capacity(previous_len);
         // Tale
         {
             if let Some(tale) = snake.elements.first() {
@@ -216,14 +220,11 @@ pub fn update_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes_query: Query<&Snak
         for i in 1..positions.len() as u32 {
             indices.push(i);
         }
-        // Generate mesh
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleStrip);
+        // Update mesh
         mesh.set_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.set_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.set_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
         mesh.set_indices(Some(Indices::U32(indices)));
-        // Update mesh
-        meshes.set_untracked(&snake.body_mesh, mesh);
     }
 }
 

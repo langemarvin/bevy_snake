@@ -34,7 +34,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                 text: Text {
                     sections: vec![
                         TextSection {
-                            value: "Paused!\n".to_string(),
+                            value: "Paused\n".to_string(),
                             style: TextStyle {
                                 font: font.clone(),
                                 font_size: 50.0,
@@ -42,10 +42,10 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                             },
                         },
                         TextSection {
-                            value: "Press any key other than ESC to resume..".to_string(),
+                            value: "Press SPACE to resume..".to_string(),
                             style: TextStyle {
                                 font: font.clone(),
-                                font_size: 30.0,
+                                font_size: 22.0,
                                 color: Color::rgb(0.9, 0.8, 0.9),
                             },
                         },

@@ -8,10 +8,12 @@ use bevy::{
     ui::{AlignItems, JustifyContent, Style, Val},
 };
 
+use super::Scoreboard;
+
 #[derive(Debug, Component, Clone, Default)]
 pub struct GameOverStateBound;
 
-pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
+pub fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<AssetServer>) {
     // Text
     let font = asset_server.load("fonts/FiraSans-Bold.ttf");
     commands
@@ -34,7 +36,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                 text: Text {
                     sections: vec![
                         TextSection {
-                            value: "Game Over!\n".to_string(),
+                            value: "Game Over\n".to_string(),
                             style: TextStyle {
                                 font: font.clone(),
                                 font_size: 70.0,
@@ -42,10 +44,18 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                             },
                         },
                         TextSection {
-                            value: "Press any key other than ESC to restart..".to_string(),
+                            value: format!("{}\n", scoreboard.score),
                             style: TextStyle {
                                 font: font.clone(),
-                                font_size: 30.0,
+                                font_size: 70.0,
+                                color: Color::rgb(0.9, 0.8, 0.9),
+                            },
+                        },
+                        TextSection {
+                            value: "Press SPACE to restart..".to_string(),
+                            style: TextStyle {
+                                font: font.clone(),
+                                font_size: 22.0,
                                 color: Color::rgb(0.9, 0.8, 0.9),
                             },
                         },
