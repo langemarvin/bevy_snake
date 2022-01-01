@@ -109,6 +109,7 @@ pub fn handle_core_input(
                     }
                     _ => {
                         if key_code == KeyCode::Escape {
+                            #[cfg(not(target_arch = "wasm32"))]
                             app_exit_events.send(AppExit);
                             return;
                         } else if key_code == KeyCode::Space {
