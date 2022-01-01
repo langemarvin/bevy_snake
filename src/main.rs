@@ -11,7 +11,18 @@ use snake::{
 };
 
 fn main() {
-    App::new()
+    let mut app = App::new();
+    #[cfg(target_arch = "wasm32")]
+    {
+        app
+            .insert_resource(WindowDescriptor {
+                width: 1200.,
+                height: 800.,
+                canvas: Some("#bevy_snake".to_string()),
+                ..Default::default()
+            });
+    }
+    app
         .add_plugins(DefaultPlugins)
         .add_plugin(LogDiagnosticsPlugin::default())
         .add_plugin(FrameTimeDiagnosticsPlugin::default())
