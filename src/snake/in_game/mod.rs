@@ -3,8 +3,7 @@ mod movement;
 mod render;
 
 use std::{
-    f32::consts::PI,
-    ops::{Add},
+    f32::consts::PI
 };
 
 use bevy::{
