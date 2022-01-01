@@ -1,4 +1,3 @@
-pub mod collision;
 pub mod game_over;
 pub mod pause;
 pub mod playing;
