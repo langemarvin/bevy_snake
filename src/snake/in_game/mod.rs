@@ -4,26 +4,23 @@ mod render;
 
 use std::{
     f32::consts::PI,
-    ops::{Add, Range},
+    ops::{Add},
 };
 
 use bevy::{
-    core::{FixedTimestep, Time},
-    input::Input,
-    math::{Vec2, Vec3Swizzles},
+    core::{FixedTimestep},
     pbr::{PbrBundle, StandardMaterial},
     prelude::{
-        shape::Icosphere, App, Assets, BuildChildren, Color, Commands, Component, CoreStage,
-        DespawnRecursiveExt, Entity, GlobalTransform, Handle, KeyCode, Mesh, Or,
-        ParallelSystemDescriptorCoercion, Plugin, Query, Res, ResMut, State, SystemLabel,
+        App, Assets, BuildChildren, Color, Commands, Component, CoreStage,
+        DespawnRecursiveExt, Entity, GlobalTransform, Handle, Mesh, Or,
+        ParallelSystemDescriptorCoercion, Plugin, Query, ResMut,
         SystemSet, Transform, With,
     },
     render::{
-        mesh::{Indices, VertexAttributeValues},
         render_resource::PrimitiveTopology,
     },
 };
-use rand::Rng;
+
 
 use self::{collision::Obstacle, movement::MoveSnakesLabel};
 

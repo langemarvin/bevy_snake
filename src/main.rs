@@ -1,15 +1,14 @@
 mod snake;
 
 use bevy::{
-    core::FixedTimestep,
     diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin},
     prelude::*,
 };
 use snake::{
-    game_over::{self, GameOverPlugin},
+    game_over::{GameOverPlugin},
     handle_core_input,
-    in_game::{self, InGamePlugin},
-    pause::{self, PausePlugin},
+    in_game::{InGamePlugin},
+    pause::{PausePlugin},
     setup, update_scoreboard_text, GameState, Scoreboard,
 };
 

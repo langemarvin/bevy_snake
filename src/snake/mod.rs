@@ -2,16 +2,15 @@ pub mod game_over;
 pub mod in_game;
 pub mod pause;
 
-use std::f32::consts::PI;
+
 
 use bevy::{
     app::AppExit,
     input::{keyboard::KeyboardInput, ElementState},
     math::{Rect, Vec3},
-    pbr::StandardMaterial,
     prelude::{
-        AssetServer, Color, Commands, Component, EventReader, EventWriter, Handle, KeyCode, Mesh,
-        OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State, SystemLabel,
+        AssetServer, Color, Commands, Component, EventReader, EventWriter, KeyCode,
+        OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State,
         TextBundle, Transform, UiCameraBundle, With,
     },
     text::{Text, TextSection, TextStyle},
