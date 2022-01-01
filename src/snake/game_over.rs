@@ -1,19 +1,33 @@
 use bevy::{
     math::Rect,
     prelude::{
-        AssetServer, BuildChildren, Color, Commands, Component, DespawnRecursiveExt, Entity,
-        NodeBundle, Query, Res, TextBundle, With,
+        App, AssetServer, BuildChildren, Color, Commands, Component, DespawnRecursiveExt, Entity,
+        NodeBundle, Plugin, Query, Res, SystemSet, TextBundle, With,
     },
     text::{HorizontalAlign, Text, TextAlignment, TextSection, TextStyle, VerticalAlign},
     ui::{AlignItems, JustifyContent, Style, Val},
 };
 
-use super::Scoreboard;
+use super::{in_game, GameState, Scoreboard};
+
+#[derive(Debug, Default)]
+pub struct GameOverPlugin;
+
+impl Plugin for GameOverPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_system_set(SystemSet::on_enter(GameState::GameOver).with_system(setup))
+            .add_system_set(
+                SystemSet::on_exit(GameState::GameOver)
+                    .with_system(teardown)
+                    .with_system(in_game::teardown),
+            );
+    }
+}
 
 #[derive(Debug, Component, Clone, Default)]
-pub struct GameOverStateBound;
+struct GameOverStateBound;
 
-pub fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<AssetServer>) {
+fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<AssetServer>) {
     // Text
     let font = asset_server.load("fonts/FiraSans-Bold.ttf");
     commands
@@ -70,7 +84,7 @@ pub fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: 
         });
 }
 
-pub fn teardown(mut commands: Commands, entity_query: Query<Entity, With<GameOverStateBound>>) {
+fn teardown(mut commands: Commands, entity_query: Query<Entity, With<GameOverStateBound>>) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn_recursive();
     }

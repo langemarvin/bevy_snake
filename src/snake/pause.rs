@@ -1,17 +1,29 @@
 use bevy::{
     math::Rect,
     prelude::{
-        AssetServer, BuildChildren, Color, Commands, Component, DespawnRecursiveExt, Entity,
-        NodeBundle, Query, Res, TextBundle, With,
+        App, AssetServer, BuildChildren, Color, Commands, Component, DespawnRecursiveExt, Entity,
+        NodeBundle, Plugin, Query, Res, SystemSet, TextBundle, With,
     },
     text::{HorizontalAlign, Text, TextAlignment, TextSection, TextStyle, VerticalAlign},
     ui::{AlignItems, JustifyContent, Style, Val},
 };
 
-#[derive(Debug, Component, Clone, Default)]
-pub struct PauseStateBound;
+use super::GameState;
 
-pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
+#[derive(Debug, Default)]
+pub struct PausePlugin;
+
+impl Plugin for PausePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_system_set(SystemSet::on_enter(GameState::Pause).with_system(setup))
+            .add_system_set(SystemSet::on_exit(GameState::Pause).with_system(teardown));
+    }
+}
+
+#[derive(Debug, Component, Clone, Default)]
+struct PauseStateBound;
+
+fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Text
     let font = asset_server.load("fonts/FiraSans-Bold.ttf");
     commands
@@ -60,7 +72,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         });
 }
 
-pub fn teardown(mut commands: Commands, entity_query: Query<Entity, With<PauseStateBound>>) {
+fn teardown(mut commands: Commands, entity_query: Query<Entity, With<PauseStateBound>>) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn_recursive();
     }

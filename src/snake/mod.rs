@@ -1,6 +1,6 @@
 pub mod game_over;
+pub mod in_game;
 pub mod pause;
-pub mod playing;
 
 use std::f32::consts::PI;
 
@@ -20,65 +20,10 @@ use bevy::{
 
 #[derive(Clone, Eq, PartialEq, Debug, Hash)]
 pub enum GameState {
-    Playing,
+    InGame,
     Pause,
     GameOver,
 }
-
-#[derive(Debug, Component)]
-pub struct Snake {
-    pub(self) elements: Vec<SnakeElement>,
-    pub(self) body_mesh: Handle<Mesh>,
-    pub(self) material: Handle<StandardMaterial>,
-    pub(self) speed: f32,
-    pub(self) width: f32,
-    pub(self) change_length: f32,
-}
-
-#[derive(Debug)]
-struct SnakeElement {
-    pub length: f32,
-    pub x: f32,
-    pub y: f32,
-    pub curvature: f32,
-    pub direction: f32,
-}
-
-impl SnakeElement {
-    #[inline]
-    fn pos(&self, pos: f32) -> (f32, f32, f32) {
-        if self.curvature == 0. {
-            (
-                self.x + pos * self.direction.cos(),
-                self.y + pos * self.direction.sin(),
-                self.direction,
-            )
-        } else {
-            let r = 1f32 / self.curvature.abs();
-            let a = (pos / (2. * PI * r)) * 2. * PI;
-            if self.curvature > 0. {
-                let x1 = self.x + r * (self.direction - PI * 0.5).cos();
-                let y1 = self.y + r * (self.direction - PI * 0.5).sin();
-                (
-                    x1 + r * (self.direction + PI * 0.5 - a).cos(),
-                    y1 + r * (self.direction + PI * 0.5 - a).sin(),
-                    self.direction - a,
-                )
-            } else {
-                let x1 = self.x + r * (self.direction + PI * 0.5).cos();
-                let y1 = self.y + r * (self.direction + PI * 0.5).sin();
-                (
-                    x1 + r * (self.direction - PI * 0.5 + a).cos(),
-                    y1 + r * (self.direction - PI * 0.5 + a).sin(),
-                    self.direction + a,
-                )
-            }
-        }
-    }
-}
-
-#[derive(SystemLabel, PartialEq, Eq, Hash, Debug, Clone)]
-pub struct MoveSnakesLabel;
 
 #[derive(Debug, Default, Clone)]
 pub struct Scoreboard {
@@ -127,7 +72,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                         style: TextStyle {
                             font,
                             font_size: 30.0,
-                            color:Color::rgb(0.9, 0.8, 0.9),
+                            color: Color::rgb(0.9, 0.8, 0.9),
                         },
                     },
                 ],
@@ -157,7 +102,7 @@ pub fn handle_core_input(
         if let Some(key_code) = event.key_code {
             if event.state == ElementState::Pressed {
                 match *state.current() {
-                    GameState::Playing => {
+                    GameState::InGame => {
                         if key_code == KeyCode::Escape {
                             let _ = state.set(GameState::Pause);
                             return;
@@ -168,7 +113,7 @@ pub fn handle_core_input(
                             app_exit_events.send(AppExit);
                             return;
                         } else if key_code == KeyCode::Space {
-                            state.set(GameState::Playing).expect("Unable to start game");
+                            state.set(GameState::InGame).expect("Unable to start game");
                             return;
                         }
                     }
