@@ -4,41 +4,10 @@
         <meta charset="UTF-8">
         <meta name='viewport' content="width=device-width, initial-scale=1" />
         <title>Bevy Snake Game</title>
+        <link href="style.css" rel="stylesheet">
+        <script src="setup.js" type="module"></script>
     </head>
     <body>
-        <style>
-            body {
-                margin: 0;
-                padding: 0;
-                position: fixed;
-                top: 0;
-                bottom: 0;
-                left: 0;
-                right: 0;
-                background-color: black;
-                display: flex;
-                justify-content: center;
-                align-items: center;
-            }
-            canvas {
-                display: block;
-                height: 100% !important;
-                width: 100% !important;
-                object-fit: contain;
-                border: 0px none black;
-            }
-        </style>
-        <script>
-            // Focus canvas
-            window.onload = function() {
-                var canvasElm = document.getElementById('bevy_snake');
-                canvasElm.focus();
-            }
-        </script>
-        <script type="module" crossorigin="anonymous">
-            import init from './bevy_snake.js';
-            init()
-        </script>
-        <canvas id="bevy_snake" width="1200" height="800" tabindex="1"></canvas>
+        <canvas id="bevy_snake" tabindex="1"></canvas>
     </body>
 </html>
