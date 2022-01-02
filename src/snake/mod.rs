@@ -12,7 +12,7 @@ use bevy::{
         Transform, UiCameraBundle, With,
     },
     text::{Text, TextSection, TextStyle},
-    ui::{PositionType, Style, Val},
+    ui::{PositionType, Style, Val}, render::camera::ScalingMode,
 };
 
 #[derive(Clone, Eq, PartialEq, Debug, Hash)]
@@ -42,14 +42,10 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Ui
     commands.spawn_bundle(UiCameraBundle::default());
     // Camera
-    commands.spawn_bundle(OrthographicCameraBundle {
-        transform: Transform::from_xyz(0.0, 0.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
-        orthographic_projection: OrthographicProjection {
-            scale: 0.01,
-            ..Default::default()
-        },
-        ..OrthographicCameraBundle::new_3d()
-    });
+    let mut camera = OrthographicCameraBundle::new_3d();
+    camera.orthographic_projection.scale = 4.;
+    camera.transform = Transform::from_xyz(0.0, 0.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y);
+    commands.spawn_bundle(camera);
     // Scoreboard
     let font = asset_server.load("fonts/FiraSans-Bold.ttf");
     commands

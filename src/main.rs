@@ -23,8 +23,6 @@ fn main() {
         });
     }
     app.add_plugins(DefaultPlugins)
-        .add_plugin(LogDiagnosticsPlugin::default())
-        .add_plugin(FrameTimeDiagnosticsPlugin::default())
         .init_resource::<Scoreboard>()
         .add_startup_system(setup)
         .add_system_to_stage(CoreStage::PostUpdate, update_scoreboard_text)

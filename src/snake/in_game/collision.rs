@@ -5,7 +5,7 @@ use bevy::{
     pbr::{PbrBundle, StandardMaterial},
     prelude::{
         shape::Icosphere, Assets, Color, Commands, Component, Entity, Mesh, Query, Res, ResMut,
-        State, Transform,
+        State, Transform, info,
     },
 };
 use rand::Rng;
@@ -42,7 +42,7 @@ pub fn check_obstacles(
     mut scoreboard: ResMut<Scoreboard>,
 ) {
     let mut game_over = false;
-    let (min_x, max_x, min_y, max_y) = (-6.0, 6.0, -4.0, 4.0);
+    let (min_x, max_x, min_y, max_y) = (-5.3, 5.3, -3.9, 3.9);
     for (mut snake, snake_transform) in snakes_query.iter_mut() {
         if let Some(head) = snake.elements.last() {
             let (x, y, _) = head.pos(head.length);
@@ -50,6 +50,31 @@ pub fn check_obstacles(
             if pos.x < min_x || pos.x > max_x || pos.y < min_y || pos.y > max_y {
                 game_over = true;
             }
+            // Check tale
+            {
+                let mut pos = 0.;
+                let mut collision = None;
+                let head_pos = Vec2::new(x, y);
+                for elem in snake.elements.iter() {
+                    while pos < elem.length {
+                        let (x, y, _) = elem.pos(pos);
+                        if head_pos.distance(Vec2::new(x, y)) < snake.width * 2. && collision == None {
+                            collision = Some(0.);
+                        }
+                        if let Some(distance_to_head) = collision.as_mut() {
+                            *distance_to_head += 0.1;
+                        }
+                        pos += 0.1;
+                    } 
+                    pos -= elem.length;
+                }
+                if let Some(distance_to_head) = collision {
+                    if distance_to_head > (snake.width + 2.) * 3. {
+                        game_over = true;
+                    }
+                }
+            }
+            // Check other obstacles
             for (entity, transform, obstacle, growth, points) in obstacle_query.iter() {
                 let distance = pos.distance(transform.translation.xy());
                 if distance < snake.width + obstacle.radius {
