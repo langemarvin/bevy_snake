@@ -2,16 +2,14 @@ pub mod game_over;
 pub mod in_game;
 pub mod pause;
 
-
-
 use bevy::{
     app::AppExit,
     input::{keyboard::KeyboardInput, ElementState},
     math::{Rect, Vec3},
     prelude::{
         AssetServer, Color, Commands, Component, EventReader, EventWriter, KeyCode,
-        OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State,
-        TextBundle, Transform, UiCameraBundle, With,
+        OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State, TextBundle,
+        Transform, UiCameraBundle, With,
     },
     text::{Text, TextSection, TextStyle},
     ui::{PositionType, Style, Val},

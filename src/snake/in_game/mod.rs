@@ -2,24 +2,18 @@ mod collision;
 mod movement;
 mod render;
 
-use std::{
-    f32::consts::PI
-};
+use std::f32::consts::PI;
 
 use bevy::{
-    core::{FixedTimestep},
+    core::FixedTimestep,
     pbr::{PbrBundle, StandardMaterial},
     prelude::{
-        App, Assets, BuildChildren, Color, Commands, Component, CoreStage,
-        DespawnRecursiveExt, Entity, GlobalTransform, Handle, Mesh, Or,
-        ParallelSystemDescriptorCoercion, Plugin, Query, ResMut,
-        SystemSet, Transform, With,
+        App, Assets, BuildChildren, Color, Commands, Component, CoreStage, DespawnRecursiveExt,
+        Entity, GlobalTransform, Handle, Mesh, Or, ParallelSystemDescriptorCoercion, Plugin, Query,
+        ResMut, SystemSet, Transform, With,
     },
-    render::{
-        render_resource::PrimitiveTopology,
-    },
+    render::render_resource::PrimitiveTopology,
 };
-
 
 use self::{collision::Obstacle, movement::MoveSnakesLabel};
 
