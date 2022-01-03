@@ -17,10 +17,11 @@ fn main() {
         app.insert_resource(WindowDescriptor {
             // NOTE: Prevent canvas size change on zomm to avoid texture creation out of device limits
             scale_factor_override: Some(1.0),
+            width: 400.,
+            height: 300.,
             canvas: Some("#bevy_snake".to_string()),
             ..Default::default()
         });
-        app.add_startup_system(adjust_window_size);
     }
     app.insert_resource(LogSettings {
         level: Level::INFO,
@@ -29,6 +30,7 @@ fn main() {
     app.add_plugins(DefaultPlugins)
         .init_resource::<Scoreboard>()
         .add_startup_system(setup)
+        .add_startup_system(adjust_window_size)
         .add_system_to_stage(CoreStage::PostUpdate, update_scoreboard_text)
         .add_system(handle_core_input)
         .add_startup_system(startup_system)
@@ -91,7 +93,7 @@ fn post_update_system() {
 fn adjust_window_size(render_device: Res<RenderDevice>, mut windows: ResMut<Windows>) {
     let max_window_size = render_device.limits().max_texture_dimension_2d as f32;
     let window = windows.get_primary_mut().unwrap();
-    //window.set_resolution(window.width().min(max_window_size), window.height().min(max_window_size * 0.75));
-    window.set_resolution(max_window_size, max_window_size * 0.75);
+    window.set_resolution(window.width().min(max_window_size), window.height().min(max_window_size * 0.75));
+    //window.set_resolution(max_window_size, max_window_size * 0.75);
     info!("Resolved max display size: {}", max_window_size);
 }
