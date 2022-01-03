@@ -16,8 +16,12 @@ jobs:
           toolchain: stable
           target: wasm32-unknown-unknown
 
+      - uses: jetli/wasm-bindgen-action@v0.1.0
+        with:
+          version: 'latest'
+
       - name: "Build bevy_snake web-app"
-        run: cargo install wasm-bindgen-cli && chmod +x ./build_web.sh && ./build_web.sh
+        run: chmod +x ./build_web.sh && ./build_web.sh
 
       - name: "Deploy to GitHub Pages"
         uses: peaceiris/actions-gh-pages@v3
