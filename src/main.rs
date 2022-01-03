@@ -3,7 +3,7 @@ mod snake;
 use bevy::{
     diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin},
     prelude::*,
-    render::renderer::RenderDevice, log::{LogSettings, Level},
+    render::{renderer::RenderDevice, RenderApp, RenderStage}, log::{LogSettings, Level},
 };
 use snake::{
     game_over::GameOverPlugin, handle_core_input, in_game::InGamePlugin, pause::PausePlugin, setup,
@@ -23,22 +23,69 @@ fn main() {
         app.add_startup_system(adjust_window_size);
     }
     app.insert_resource(LogSettings {
-        level: Level::DEBUG,
-        filter: "wgpu=debug,bevy_render=debug".to_string(),
+        level: Level::INFO,
+        filter: "wgpu=info".to_string(),
     });
     app.add_plugins(DefaultPlugins)
         .init_resource::<Scoreboard>()
         .add_startup_system(setup)
         .add_system_to_stage(CoreStage::PostUpdate, update_scoreboard_text)
         .add_system(handle_core_input)
+        .add_startup_system(startup_system)
+        .add_system_to_stage(CoreStage::PostUpdate, post_update_system)
+        .add_system_to_stage(CoreStage::PreUpdate, pre_update_system)
         // State 'Playing'
         .add_state(GameState::InGame)
         .add_plugin(InGamePlugin)
         // State 'Paused'
         .add_plugin(PausePlugin)
         // State 'GameOver'
-        .add_plugin(GameOverPlugin)
-        .run();
+        .add_plugin(GameOverPlugin);
+    app.sub_app_mut(RenderApp)
+        .add_system_to_stage(RenderStage::Extract, extract_system)
+        .add_system_to_stage(RenderStage::Prepare, prepare_system)
+        .add_system_to_stage(RenderStage::PhaseSort, sort_system)
+        .add_system_to_stage(RenderStage::Queue, queue_system)
+        .add_system_to_stage(RenderStage::Render, render_system)
+        .add_system_to_stage(RenderStage::Cleanup, cleanup_system);
+
+    app.run();
+}
+
+fn cleanup_system() {
+    warn!("Running cleanup");
+}
+
+fn render_system() {
+    warn!("Running render");
+}
+
+fn queue_system() {
+    warn!("Running queue");
+}
+
+fn sort_system() {
+    warn!("Running sort");
+}
+
+fn prepare_system() {
+    warn!("Running prepare");
+}
+
+fn extract_system() {
+    warn!("Running extract");
+}
+
+fn startup_system() {
+    warn!("Running startup");
+}
+
+fn pre_update_system() {
+    warn!("Running pre update");
+}
+
+fn post_update_system() {
+    warn!("Running post update");
 }
 
 fn adjust_window_size(render_device: Res<RenderDevice>, mut windows: ResMut<Windows>) {

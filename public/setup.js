@@ -5,4 +5,4 @@ window.onload = function() {
     document.getElementById('bevy_snake').focus();
 }
 // Start game
-init()
+init().then(e => console.log("Warn!!")).catch(r => "Warn!! " + r);
