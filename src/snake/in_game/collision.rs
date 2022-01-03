@@ -69,7 +69,7 @@ pub fn check_obstacles(
                     pos -= elem.length;
                 }
                 if let Some(distance_to_head) = collision {
-                    if distance_to_head > (snake.width + 2.) * 3. {
+                    if distance_to_head > snake.width * 2. + 2. {
                         game_over = true;
                     }
                 }
