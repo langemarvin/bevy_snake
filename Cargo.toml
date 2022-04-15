@@ -7,5 +7,5 @@ edition = "2021"
 
 [dependencies]
 # ["trace", "trace_chrome"]
-bevy = { git = "https://github.com/bevyengine/bevy.git", rev = "1d0d8a3397bd6fc2c14d42ffd0668d2443748912" }
+bevy = { git = "https://github.com/bevyengine/bevy.git", rev = "83c6ffb73c4a91182cda10141f824987ef3fba2f" }
 rand = "0.8"
