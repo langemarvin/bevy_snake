@@ -6,16 +6,16 @@ use std::f32::consts::PI;
 
 use bevy::{
     core::FixedTimestep,
-    pbr::{PbrBundle, StandardMaterial},
+    pbr::{PbrBundle, StandardMaterial, PointLightBundle},
     prelude::{
         App, Assets, BuildChildren, Color, Commands, Component, CoreStage, DespawnRecursiveExt,
         Entity, GlobalTransform, Handle, Mesh, Or, ParallelSystemDescriptorCoercion, Plugin, Query,
-        ResMut, SystemSet, Transform, With,
+        ResMut, SystemSet, Transform, With, default, shape,
     },
-    render::render_resource::PrimitiveTopology,
+    render::render_resource::{PrimitiveTopology}, math::{Vec2, Vec3},
 };
 
-use self::{collision::Obstacle, movement::MoveSnakesLabel};
+use self::{collision::{RoundObstacle, Border}, movement::MoveSnakesLabel};
 
 use super::{GameState, Scoreboard};
 
@@ -95,7 +95,7 @@ fn try_setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut scoreboard: ResMut<Scoreboard>,
-    entity_query: Query<(), Or<(With<Snake>, With<Obstacle>)>>,
+    entity_query: Query<(), Or<(With<Snake>, With<RoundObstacle>)>>,
 ) {
     if entity_query.iter().next().is_some() {
         return;
@@ -119,11 +119,11 @@ fn try_setup(
                 x: 0.,
                 y: 0.,
                 curvature: 0.,
-                direction: 0.,
+                direction: PI,
             }],
             body_mesh: snake_mesh.clone(),
             material: snake_material.clone(),
-            speed: 2.,
+            speed: 1.5,
             width: 0.05,
             change_length: 0.0,
         })
@@ -134,14 +134,73 @@ fn try_setup(
                 mesh: snake_mesh.clone_weak(),
                 material: snake_material.clone_weak(),
                 transform: Transform::from_xyz(0., 0., 0.),
-                ..Default::default()
+                ..default()
             });
         });
+    commands.spawn_bundle(PointLightBundle {
+        ..Default::default()
+    });
+
+    // Borders
+    let border_mesh = meshes.add(shape::Quad::new(Vec2::ONE).into());
+    let border_material = materials.add(StandardMaterial {
+        base_color: Color::ALICE_BLUE,
+        unlit: true,
+        ..Default::default()
+    });
+    commands
+        .spawn_bundle(PbrBundle {
+            mesh: border_mesh.clone(),
+            material: border_material.clone(),
+            transform: Transform {
+                translation: Vec3::new(-4., 0., 0.),
+                scale: Vec3::new(0.1, 7.0, 1.),
+                ..default()
+            },
+            ..default()
+        })
+        .insert(Border);
+    commands
+        .spawn_bundle(PbrBundle {
+            mesh: border_mesh.clone(),
+            material: border_material.clone(),
+            transform: Transform {
+                translation: Vec3::new(4., 0., 0.),
+                scale: Vec3::new(0.1, 7.0, 1.),
+                ..default()
+            },
+            ..default()
+        })
+        .insert(Border);
+    commands
+        .spawn_bundle(PbrBundle {
+            mesh: border_mesh.clone(),
+            material: border_material.clone(),
+            transform: Transform {
+                translation: Vec3::new(0., -3.5, 0.),
+                scale: Vec3::new(8.0, 0.1, 1.),
+                ..default()
+            },
+            ..default()
+        })
+        .insert(Border);
+    commands
+        .spawn_bundle(PbrBundle {
+            mesh: border_mesh.clone(),
+            material: border_material.clone(),
+            transform: Transform {
+                translation: Vec3::new(0., 3.5, 0.),
+                scale: Vec3::new(8.0, 0.1, 1.),
+                ..default()
+            },
+            ..default()
+        })
+        .insert(Border);
 }
 
 pub fn teardown(
     mut commands: Commands,
-    entity_query: Query<Entity, Or<(With<Snake>, With<Obstacle>)>>,
+    entity_query: Query<Entity, Or<(With<Snake>, With<RoundObstacle>, With<Border>)>>,
 ) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn_recursive();
