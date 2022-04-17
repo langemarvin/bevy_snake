@@ -29,6 +29,7 @@ fn main() {
         .init_resource::<Scoreboard>()
         .add_startup_system(setup)
         .add_startup_system(adjust_window_size)
+        .add_system_to_stage(CoreStage::PreUpdate, handle_touch_input)
         .add_system_to_stage(CoreStage::PostUpdate, update_scoreboard_text)
         .add_system(handle_core_input)
         //.add_system(adjust_window_size)
