@@ -19,6 +19,9 @@ pub fn move_snakes(
     mut light_query: Query<&mut Transform, (With<PointLight>, Without<Camera3d>)>,
     mut camera_direction: Local<f32>
 ) {
+    if time.delta_seconds() > 0.5 {
+        return;
+    }
     let mut curvature = 0f32;
     let speed_multiplier = if inputs.any_pressed([KeyCode::W, KeyCode::Up]) { 2. } else {  1. };
     if inputs.any_pressed([KeyCode::A, KeyCode::Left]) {
