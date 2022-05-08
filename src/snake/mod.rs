@@ -4,15 +4,15 @@ pub mod pause;
 
 use bevy::{
     app::AppExit,
-    input::{keyboard::KeyboardInput, ElementState},
-    math::{Rect, Vec3},
+    input::{keyboard::KeyboardInput, ButtonState},
+    math::Vec3,
     prelude::{
         AssetServer, Color, Commands, Component, EventReader, EventWriter, KeyCode,
         OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State, TextBundle,
         Transform, UiCameraBundle, With,
     },
     text::{Text, TextSection, TextStyle},
-    ui::{PositionType, Style, Val}, render::camera::ScalingMode,
+    ui::{PositionType, Style, Val, UiRect}, render::camera::ScalingMode,
 };
 
 #[derive(Clone, Eq, PartialEq, Debug, Hash)]
@@ -73,7 +73,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
             },
             style: Style {
                 position_type: PositionType::Absolute,
-                position: Rect {
+                position: UiRect {
                     top: Val::Px(5.0),
                     left: Val::Px(5.0),
                     ..Default::default()
@@ -93,7 +93,7 @@ pub fn handle_core_input(
 ) {
     for event in keyboard_input_events.iter() {
         if let Some(key_code) = event.key_code {
-            if event.state == ElementState::Pressed {
+            if event.state == ButtonState::Pressed {
                 match *state.current() {
                     GameState::InGame => {
                         if key_code == KeyCode::Escape {

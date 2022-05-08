@@ -20,6 +20,7 @@ pub fn move_snakes(
     mut camera_direction: Local<f32>
 ) {
     let mut curvature = 0f32;
+    let speed_multiplier = if inputs.any_pressed([KeyCode::W, KeyCode::Up]) { 2. } else {  1. };
     if inputs.any_pressed([KeyCode::A, KeyCode::Left]) {
         curvature -= 1.;
     }
@@ -27,7 +28,7 @@ pub fn move_snakes(
         curvature += 1.;
     }
     for mut snake in snakes_query.iter_mut() {
-        let movement = snake.speed * time.delta_seconds();
+        let movement = speed_multiplier * snake.speed * time.delta_seconds();
         // Adjust head
         if let Some(head) = snake.elements.last_mut() {
             if head.curvature == curvature {

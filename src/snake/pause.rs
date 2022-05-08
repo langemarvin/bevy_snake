@@ -1,11 +1,10 @@
 use bevy::{
-    math::Rect,
     prelude::{
         App, AssetServer, BuildChildren, Color, Commands, Component, DespawnRecursiveExt, Entity,
         NodeBundle, Plugin, Query, Res, SystemSet, TextBundle, With,
     },
     text::{HorizontalAlign, Text, TextAlignment, TextSection, TextStyle, VerticalAlign},
-    ui::{AlignItems, JustifyContent, Style, Val},
+    ui::{AlignItems, JustifyContent, Style, Val, UiRect},
 };
 
 use super::GameState;
@@ -30,7 +29,7 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         .spawn_bundle(NodeBundle {
             style: Style {
                 // center node
-                margin: Rect::all(Val::Auto),
+                margin: UiRect::all(Val::Auto),
                 // horizontally center child text
                 justify_content: JustifyContent::Center,
                 // vertically center child text

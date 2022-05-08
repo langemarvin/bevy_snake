@@ -163,7 +163,7 @@ pub fn spawn_obstacle(
             length: length_growth,
             width: width_growth,
         });
-        entity.insert(Points(if strength > 0.8 { 2 } else { 1 }));
+        entity.insert(Points(1));
         break;
     }
 }

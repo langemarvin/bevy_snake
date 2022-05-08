@@ -3,7 +3,7 @@ mod snake;
 use bevy::{
     diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin},
     prelude::*,
-    render::{renderer::RenderDevice, RenderApp, RenderStage}, log::{LogSettings, Level}, input::{keyboard::KeyboardInput, ElementState}, window::WindowResized,
+    render::{renderer::RenderDevice, RenderApp, RenderStage}, log::{LogSettings, Level}, input::{keyboard::KeyboardInput, ButtonState}, window::WindowResized,
 };
 use snake::{
     game_over::GameOverPlugin, handle_core_input, in_game::InGamePlugin, pause::PausePlugin, setup,
