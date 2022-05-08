@@ -9,7 +9,7 @@ use bevy::{
     prelude::{
         AssetServer, Color, Commands, Component, EventReader, EventWriter, KeyCode,
         OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State, TextBundle,
-        Transform, UiCameraBundle, With,
+        Transform, UiCameraBundle, With, PerspectiveCameraBundle,
     },
     text::{Text, TextSection, TextStyle},
     ui::{PositionType, Style, Val, UiRect}, render::camera::ScalingMode,
@@ -43,8 +43,10 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.spawn_bundle(UiCameraBundle::default());
     // Camera
     let mut camera = OrthographicCameraBundle::new_3d();
-    camera.orthographic_projection.scale = 3.;
-    camera.transform = Transform::from_xyz(0.0, 0.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y);
+    //let mut camera = PerspectiveCameraBundle::new_3d();
+    camera.orthographic_projection.scale = 1.8;
+    //camera.perspective_projection.aspect_ratio = 0.5;
+    //camera.transform = Transform::from_xyz(0.0, 0.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y);
     commands.spawn_bundle(camera);
     // Scoreboard
     let font = asset_server.load("fonts/FiraSans-Bold.ttf");

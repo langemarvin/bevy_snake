@@ -6,13 +6,13 @@ use std::f32::consts::PI;
 
 use bevy::{
     core::FixedTimestep,
-    pbr::{PbrBundle, StandardMaterial, PointLightBundle},
+    pbr::{PbrBundle, StandardMaterial, PointLightBundle, AlphaMode, wireframe::Wireframe},
     prelude::{
         App, Assets, BuildChildren, Color, Commands, Component, CoreStage, DespawnRecursiveExt,
         Entity, GlobalTransform, Handle, Mesh, Or, ParallelSystemDescriptorCoercion, Plugin, Query,
-        ResMut, SystemSet, Transform, With, default, shape,
+        ResMut, SystemSet, Transform, With, default, shape::{self, Box}, Visibility,
     },
-    render::render_resource::{PrimitiveTopology}, math::{Vec2, Vec3},
+    render::{render_resource::{PrimitiveTopology, Face}, view::NoFrustumCulling}, math::{Vec2, Vec3},
 };
 
 use self::{collision::{RoundObstacle, Border}, movement::MoveSnakesLabel};
@@ -27,7 +27,7 @@ impl Plugin for InGamePlugin {
         app.add_system_set(SystemSet::on_enter(GameState::InGame).with_system(try_setup))
             .add_system_to_stage(
                 CoreStage::PreUpdate,
-                collision::spawn_obstacle.with_run_criteria(FixedTimestep::step(3.0)),
+                collision::spawn_obstacle.with_run_criteria(FixedTimestep::step(2.0)),
             )
             .add_system_set(
                 SystemSet::on_update(GameState::InGame)
@@ -108,6 +108,8 @@ fn try_setup(
     let snake_material = materials.add(StandardMaterial {
         base_color: Color::MIDNIGHT_BLUE,
         unlit: true,
+        cull_mode: Some(Face::Back),
+        alpha_mode: AlphaMode::Blend,
         ..Default::default()
     });
 
@@ -127,15 +129,17 @@ fn try_setup(
             width: 0.05,
             change_length: 0.0,
         })
-        .insert(Transform::from_xyz(0., 0., 0.))
+        .insert(Transform::from_xyz(0., 0., 0.0))
         .insert(GlobalTransform::default())
         .with_children(|parent| {
-            parent.spawn_bundle(PbrBundle {
-                mesh: snake_mesh.clone_weak(),
-                material: snake_material.clone_weak(),
-                transform: Transform::from_xyz(0., 0., 0.),
-                ..default()
-            });
+            parent
+                .spawn_bundle(PbrBundle {
+                    mesh: snake_mesh.clone_weak(),
+                    material: snake_material.clone_weak(),
+                    transform: Transform::from_xyz(0., 0., 0.0),
+                    ..default()
+                })
+                .insert(NoFrustumCulling);
         });
     commands.spawn_bundle(PointLightBundle {
         ..Default::default()

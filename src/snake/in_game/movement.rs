@@ -70,7 +70,7 @@ pub fn move_snakes(
             let (x, y, direction) = head.pos(head.length);
             let mut camera_transform = camera_query.single_mut(); 
             let target_direction = direction - 0.5 * PI;
-            let speed = ((target_direction - *camera_direction) * 0.1).abs().min(0.2).max(0.01);
+            let speed = ((target_direction - *camera_direction) * 0.2).abs().min(0.2).max(0.01);
             let new_rotation = *camera_direction + (target_direction - *camera_direction) * speed;
             camera_transform.rotation = Quat::from_euler(bevy::math::EulerRot::XYZ, 0., 0., new_rotation);
             camera_transform.translation = Vec3::new(x, y, 1.0);

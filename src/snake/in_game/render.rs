@@ -81,8 +81,10 @@ pub fn update_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes_query: Query<&Snak
         // Generate normals, uvs and temporal indices
         let normals = vec![[0f32, 0f32, 1f32]; positions.len()];
         let uvs = vec![[1f32, 1f32]; positions.len()];
-        let mut indices = Vec::with_capacity(positions.len());
-        for i in 1..positions.len() as u32 {
+        let mut indices = Vec::with_capacity(positions.len() * 3);
+        for i in 1..(positions.len() - 1) as u32 {
+            //indices.push(i - 2);
+            //indices.push(i - 1);
             indices.push(i);
         }
         // Update mesh
