@@ -2,3 +2,4 @@
 /public/assets
 /public/bevy_snake_bg.wasm
 /public/bevy_snake.js
+.DS_Store
