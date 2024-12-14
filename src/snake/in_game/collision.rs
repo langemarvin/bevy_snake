@@ -1,13 +1,16 @@
 use std::ops::{Add, Range};
 
 use bevy::{
-    sprite::collide_aabb::{collide, Collision},
-    math::{Vec2, Vec3Swizzles, Vec3},
-    pbr::{PbrBundle, StandardMaterial},
-    prelude::{
-        shape::Icosphere, Assets, Color, Commands, Component, Entity, Mesh, Query, Res, ResMut,
-        State, Transform, info, AnyOf,
+    math::{
+        bounding::{Aabb2d, Aabb3d, BoundingCircle, IntersectsVolume},
+        Vec2, Vec3, Vec3Swizzles,
     },
+    pbr::{MeshMaterial3d, StandardMaterial},
+    prelude::{
+        info, AnyOf, Assets, Color, Commands, Component, Entity, Mesh, Mesh2d, Mesh3d, NextState,
+        Query, Res, ResMut, Sphere, State, Transform,
+    },
+    render::mesh::SphereMeshBuilder,
 };
 use rand::Rng;
 
@@ -34,7 +37,7 @@ pub struct Points(pub i32);
 
 pub fn check_obstacles(
     mut commands: Commands,
-    mut state: ResMut<State<GameState>>,
+    mut next_state: ResMut<NextState<GameState>>,
     obstacle_query: Query<(
         Entity,
         &Transform,
@@ -58,14 +61,16 @@ pub fn check_obstacles(
                 for elem in snake.elements.iter() {
                     while pos < elem.length {
                         let (x, y, _) = elem.pos(pos);
-                        if head_pos.distance(Vec2::new(x, y)) < snake.width * 2. && collision == None {
+                        if head_pos.distance(Vec2::new(x, y)) < snake.width * 2.
+                            && collision == None
+                        {
                             collision = Some(0.);
                         }
                         if let Some(distance_to_head) = collision.as_mut() {
                             *distance_to_head += 0.1;
                         }
                         pos += 0.1;
-                    } 
+                    }
                     pos -= elem.length;
                 }
                 if let Some(distance_to_head) = collision {
@@ -75,15 +80,14 @@ pub fn check_obstacles(
                 }
             }
             // Check other obstacles
-            for (entity, transform, (round_obstacle, border), growth, points) in obstacle_query.iter() {
+            for (entity, transform, (round_obstacle, border), growth, points) in
+                obstacle_query.iter()
+            {
                 if border.is_some() {
-                    let collision = collide(
-                        Vec3::new(pos.x, pos.y, 0.),
-                        Vec2::new(snake.width, snake.width),
-                        transform.translation,
-                        transform.scale.truncate(),
-                    );
-                    if collision.is_some() {
+                    let snake_collider = BoundingCircle::new(pos, snake.width);
+                    let border_collider =
+                        Aabb2d::new(transform.translation.truncate(), transform.scale.truncate());
+                    if snake_collider.intersects(&border_collider) {
                         game_over = true;
                     }
                 } else if let Some(obstacle) = round_obstacle {
@@ -106,9 +110,7 @@ pub fn check_obstacles(
         }
     }
     if game_over {
-        state
-            .overwrite_set(GameState::GameOver)
-            .expect("Game already over");
+        next_state.set(GameState::GameOver);
     }
 }
 
@@ -119,7 +121,7 @@ pub fn spawn_obstacle(
     mut materials: ResMut<Assets<StandardMaterial>>,
     snakes_query: Query<(&Snake, &Transform)>,
 ) {
-    if !matches!(*state.current(), GameState::InGame) {
+    if !matches!(*state.get(), GameState::InGame) {
         return;
     }
     const RANGE: Range<f32> = -3.0..3.0;
@@ -140,30 +142,28 @@ pub fn spawn_obstacle(
         let strength: f32 = rng.gen_range(0.0..1.0);
 
         let radius = (1.5 - strength) * 0.05;
-        let mesh = meshes.add(Mesh::from(Icosphere {
+        let mesh = meshes.add(SphereMeshBuilder::new(
             radius,
-            subdivisions: 5,
-        }));
+            bevy::render::mesh::SphereKind::Ico { subdivisions: 5 },
+        ));
         let material = materials.add(StandardMaterial {
-            base_color: Color::rgb(1.0 - strength, 0., strength),
+            base_color: Color::srgb(1.0 - strength, 0., strength),
             ..Default::default()
         });
         let length_growth = strength * 2.0;
         let width_growth = (strength - 0.5) * 0.0005;
 
-        let mut entity = commands.spawn();
-        entity.insert(RoundObstacle { radius });
-        entity.insert_bundle(PbrBundle {
-            mesh,
-            material,
-            transform: Transform::from_xyz(x, y, 0.),
-            ..Default::default()
-        });
-        entity.insert(Growth {
-            length: length_growth,
-            width: width_growth,
-        });
-        entity.insert(Points(1));
+        commands.spawn((
+            RoundObstacle { radius },
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_xyz(x, y, 0.),
+            Growth {
+                length: length_growth,
+                width: width_growth,
+            },
+            Points(1),
+        ));
         break;
     }
 }

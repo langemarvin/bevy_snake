@@ -1,10 +1,11 @@
 use bevy::{
     prelude::{
-        App, AssetServer, BuildChildren, Color, Commands, Component, DespawnRecursiveExt, Entity,
-        NodeBundle, Plugin, Query, Res, SystemSet, TextBundle, With,
+        App, AssetServer, BuildChildren, ChildBuild, Color, Commands, Component,
+        DespawnRecursiveExt, Entity, OnEnter, OnExit, Plugin, Query, Res, Text, With,
     },
-    text::{HorizontalAlign, Text, TextAlignment, TextSection, TextStyle, VerticalAlign},
-    ui::{AlignItems, JustifyContent, Style, Val, UiRect},
+    text::{TextColor, TextFont, TextSpan},
+    ui::{AlignItems, JustifyContent, Node, UiRect, Val},
+    utils::default,
 };
 
 use super::{in_game, GameState, Scoreboard};
@@ -14,76 +15,61 @@ pub struct GameOverPlugin;
 
 impl Plugin for GameOverPlugin {
     fn build(&self, app: &mut App) {
-        app.add_system_set(SystemSet::on_enter(GameState::GameOver).with_system(setup))
-            .add_system_set(
-                SystemSet::on_exit(GameState::GameOver)
-                    .with_system(teardown)
-                    .with_system(in_game::teardown),
-            );
+        app.add_systems(OnEnter(GameState::GameOver), setup);
+        app.add_systems(OnExit(GameState::GameOver), (teardown, in_game::teardown));
     }
 }
 
 #[derive(Debug, Component, Clone, Default)]
-struct GameOverStateBound;
+struct GameOverStateOwned;
 
 fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<AssetServer>) {
     // Text
     let font = asset_server.load("fonts/FiraSans-Bold.ttf");
+    let color = TextColor(Color::srgb(0.9, 0.8, 0.9));
     commands
-        .spawn_bundle(NodeBundle {
-            style: Style {
-                // center node
+        .spawn((
+            Node {
                 margin: UiRect::all(Val::Auto),
-                // horizontally center child text
                 justify_content: JustifyContent::Center,
-                // vertically center child text
                 align_items: AlignItems::Center,
-                ..Default::default()
+                ..default()
             },
-            color: Color::NONE.into(),
-            ..Default::default()
-        })
-        .insert(GameOverStateBound::default())
+            Text::default(),
+            GameOverStateOwned,
+        ))
         .with_children(|parent| {
-            parent.spawn_bundle(TextBundle {
-                text: Text {
-                    sections: vec![
-                        TextSection {
-                            value: "Game Over\n".to_string(),
-                            style: TextStyle {
-                                font: font.clone(),
-                                font_size: 70.0,
-                                color: Color::rgb(0.9, 0.8, 0.9),
-                            },
-                        },
-                        TextSection {
-                            value: format!("{}\n", scoreboard.score),
-                            style: TextStyle {
-                                font: font.clone(),
-                                font_size: 70.0,
-                                color: Color::rgb(0.9, 0.8, 0.9),
-                            },
-                        },
-                        TextSection {
-                            value: "Press SPACE to restart..".to_string(),
-                            style: TextStyle {
-                                font: font.clone(),
-                                font_size: 22.0,
-                                color: Color::rgb(0.9, 0.8, 0.9),
-                            },
-                        },
-                    ],
-                    alignment: TextAlignment {
-                        horizontal: HorizontalAlign::Center,
-                        vertical: VerticalAlign::Center,
-                    },
+            parent.spawn((
+                TextSpan::new("Game Over\n"),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 70.0,
+                    ..default()
                 },
-                ..Default::default()
-            });
+                color.clone(),
+            ));
+            parent.spawn((
+                TextSpan::new(format!("{}\n", scoreboard.score)),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 70.0,
+                    ..default()
+                },
+                color.clone(),
+            ));
+            parent.spawn((
+                TextSpan::new("Press SPACE to restart.."),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 22.0,
+                    ..default()
+                },
+                color.clone(),
+            ));
         });
 }
 
-fn teardown(mut commands: Commands, entity_query: Query<Entity, With<GameOverStateBound>>) {
+fn teardown(mut commands: Commands, entity_query: Query<Entity, With<GameOverStateOwned>>) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn_recursive();
     }

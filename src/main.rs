@@ -1,13 +1,8 @@
 mod snake;
 
-use bevy::{
-    diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin},
-    prelude::*,
-    render::{renderer::RenderDevice, RenderApp, RenderStage}, log::{LogSettings, Level}, input::{keyboard::KeyboardInput, ButtonState}, window::WindowResized, pbr::wireframe::WireframePlugin,
-};
+use bevy::{log::Level, prelude::*, render::renderer::RenderDevice};
 use snake::{
-    game_over::GameOverPlugin, handle_core_input, in_game::InGamePlugin, pause::PausePlugin, setup,
-    update_scoreboard_text, GameState, Scoreboard,
+    game_over::GameOverPlugin, handle_core_input, in_game::InGamePlugin, pause::PausePlugin, setup, update_scoreboard_text, GameState, Scoreboard
 };
 
 fn main() {
@@ -21,38 +16,29 @@ fn main() {
             ..Default::default()
         });
     }
-    app.insert_resource(LogSettings {
+    /*app.insert_resource(LogPlugin {
         level: Level::INFO,
         filter: "wgpu=warn".to_string(),
-    });
+    });*/
     app.add_plugins(DefaultPlugins)
         .init_resource::<Scoreboard>()
-        .add_startup_system(setup)
-        .add_startup_system(adjust_window_size)
-        .add_system_to_stage(CoreStage::PreUpdate, handle_touch_input)
-        .add_system_to_stage(CoreStage::PostUpdate, update_scoreboard_text)
-        .add_system(handle_core_input)
-        //.add_system(adjust_window_size)
-        // State 'Playing'
-        .add_state(GameState::Pause)
-        .add_plugin(InGamePlugin)
-        // State 'Paused'
-        .add_plugin(PausePlugin)
-        // State 'GameOver'
-        .add_plugin(GameOverPlugin);
-    app.sub_app_mut(RenderApp);
-
+        .add_systems(Startup, (setup, adjust_window_size))
+        .add_systems(PreUpdate, handle_touch_input)
+        .add_systems(PostUpdate, update_scoreboard_text)
+        .add_systems(Update, handle_core_input)
+        .init_state::<GameState>()
+        .add_plugins((InGamePlugin, PausePlugin, GameOverPlugin));
     app.run();
 }
 
-fn adjust_window_size(render_device: Res<RenderDevice>, mut windows: ResMut<Windows>) {
+fn adjust_window_size(render_device: Res<RenderDevice>, mut window: Single<&mut Window>) {
     let max_window_size = render_device.limits().max_texture_dimension_2d as f32;
-    let window = windows.get_primary_mut().unwrap();
-    window.set_resolution(window.width().min(max_window_size), window.height().min(max_window_size * 0.75));
+    let width = window.width().min(max_window_size);
+    let height = window.height().min(max_window_size * 0.75);
+    window.resolution.set(width, height);
     //window.set_resolution(max_window_size, max_window_size * 0.75);
     info!("Resolved max display size: {}", max_window_size);
 }
-
 
 /*fn adjust_window_size(render_device: Res<RenderDevice>, mut events: ResMut<Events<WindowResized>>, mut windows: ResMut<Windows>) {
     let max_window_size = render_device.limits().max_texture_dimension_2d as f32;
@@ -72,16 +58,18 @@ fn adjust_window_size(render_device: Res<RenderDevice>, mut windows: ResMut<Wind
     //info!("Resolved max display size: {}", max_window_size);
 }*/
 
-fn handle_touch_input(windows: Res<Windows>, touches: Res<Touches>, mut inputs: ResMut<Input<KeyCode>>) {
-    if let Some(window) = windows.get_primary() {
-        let touch_x_threshold = window.width() / 2.;
-        if let Some(touch) = touches.iter().next() {
-            if touch.position().x > touch_x_threshold {
-                inputs.press(KeyCode::Right);
-                //events.send(KeyboardInput { scan_code: KeyCode::Right as u32, key_code: Some(KeyCode::Right), state: ElementState::Pressed })
-            } else {
-                inputs.press(KeyCode::Left);
-            }
+fn handle_touch_input(
+    window: Single<&Window>,
+    touches: Res<Touches>,
+    mut inputs: ResMut<ButtonInput<KeyCode>>,
+) {
+    let touch_x_threshold = window.width() / 2.;
+    if let Some(touch) = touches.iter().next() {
+        if touch.position().x > touch_x_threshold {
+            inputs.press(KeyCode::ArrowRight);
+            //events.send(KeyboardInput { scan_code: KeyCode::Right as u32, key_code: Some(KeyCode::Right), state: ElementState::Pressed })
+        } else {
+            inputs.press(KeyCode::ArrowLeft);
         }
     }
 }

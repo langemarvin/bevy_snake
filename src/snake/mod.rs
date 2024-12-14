@@ -3,26 +3,20 @@ pub mod in_game;
 pub mod pause;
 
 use bevy::{
-    app::AppExit,
-    input::{keyboard::KeyboardInput, ButtonState},
-    math::Vec3,
-    prelude::{
-        AssetServer, Color, Commands, Component, EventReader, EventWriter, KeyCode,
-        OrthographicCameraBundle, OrthographicProjection, Query, Res, ResMut, State, TextBundle,
-        Transform, UiCameraBundle, With, PerspectiveCameraBundle,
-    },
-    text::{Text, TextSection, TextStyle},
-    ui::{PositionType, Style, Val, UiRect}, render::camera::ScalingMode,
+    app::AppExit, input::{keyboard::KeyboardInput, ButtonState}, prelude::{
+        AssetServer, BuildChildren, Camera, Camera2d, Camera3d, Color, Commands, Component, EventReader, EventWriter, KeyCode, NextState, OrthographicProjection, Projection, Res, ResMut, Resource, Single, State, States, SystemSet, Text, With
+    }, render::camera::ScalingMode, text::{TextColor, TextFont, TextSpan}, ui::{IsDefaultUiCamera, Node, PositionType, Val}, utils::default
 };
 
-#[derive(Clone, Eq, PartialEq, Debug, Hash)]
+#[derive(Clone, Default, Eq, PartialEq, Debug, Hash, States, SystemSet)]
 pub enum GameState {
     InGame,
+    #[default]
     Pause,
     GameOver,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Resource)]
 pub struct Scoreboard {
     score: u32,
 }
@@ -31,87 +25,76 @@ pub struct Score;
 
 pub fn update_scoreboard_text(
     scoreboard: Res<Scoreboard>,
-    mut text_query: Query<&mut Text, With<Score>>,
+    mut score_text: Single<&mut TextSpan, With<Score>>,
 ) {
-    for mut text in text_query.iter_mut() {
-        text.sections[1].value = format!("{}", scoreboard.score);
-    }
+    ***score_text = format!("{}", scoreboard.score);
 }
 
 pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Ui
-    commands.spawn_bundle(UiCameraBundle::default());
+    commands.spawn((Camera { order: 1, ..Default::default()}, Camera2d, IsDefaultUiCamera));
     // Camera
-    let mut camera = OrthographicCameraBundle::new_3d();
+    //let mut camera = OrthographicCameraBundle::new_3d();
     //let mut camera = PerspectiveCameraBundle::new_3d();
-    camera.orthographic_projection.scale = 1.8;
+    //camera.orthographic_projection.scale = 1.8;
     //camera.perspective_projection.aspect_ratio = 0.5;
     //camera.transform = Transform::from_xyz(0.0, 0.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y);
-    commands.spawn_bundle(camera);
+    commands.spawn((
+        Camera3d::default(),
+        Projection::Orthographic(OrthographicProjection {
+            scale: 1.8,
+            scaling_mode: ScalingMode::FixedVertical { viewport_height: 5. },
+            ..OrthographicProjection::default_3d()
+        }),
+    ));
     // Scoreboard
-    let font = asset_server.load("fonts/FiraSans-Bold.ttf");
+    let font = TextFont {
+        font: asset_server.load("fonts/FiraSans-Bold.ttf"),
+        font_size: 30.0,
+        ..default()
+    };
+    let color = TextColor(Color::srgb(0.9, 0.8, 0.9));
+
     commands
-        .spawn_bundle(TextBundle {
-            text: Text {
-                sections: vec![
-                    TextSection {
-                        value: "Score: ".to_string(),
-                        style: TextStyle {
-                            font: font.clone(),
-                            font_size: 30.0,
-                            color: Color::rgb(0.9, 0.8, 0.9),
-                        },
-                    },
-                    TextSection {
-                        value: "".to_string(),
-                        style: TextStyle {
-                            font,
-                            font_size: 30.0,
-                            color: Color::rgb(0.9, 0.8, 0.9),
-                        },
-                    },
-                ],
-                ..Default::default()
-            },
-            style: Style {
+        .spawn((
+            Text::new("Score: "),
+            Node {
                 position_type: PositionType::Absolute,
-                position: UiRect {
-                    top: Val::Px(5.0),
-                    left: Val::Px(5.0),
-                    ..Default::default()
-                },
-                ..Default::default()
+                top: Val::Px(5.0),
+                left: Val::Px(5.0),
+                ..default()
             },
-            ..Default::default()
-        })
-        .insert(Score::default());
+            font.clone(),
+            color.clone(),
+        ))
+        .with_child((TextSpan::default(), Score, font, color));
 }
 
 /// Sends the AppExit event whenever the "esc" key is pressed.
 pub fn handle_core_input(
-    mut state: ResMut<State<GameState>>,
+    current_state: Res<State<GameState>>,
+    mut next_state: ResMut<NextState<GameState>>,
     mut keyboard_input_events: EventReader<KeyboardInput>,
     mut app_exit_events: EventWriter<AppExit>,
 ) {
-    for event in keyboard_input_events.iter() {
-        if let Some(key_code) = event.key_code {
-            if event.state == ButtonState::Pressed {
-                match *state.current() {
-                    GameState::InGame => {
-                        if key_code == KeyCode::Escape {
-                            let _ = state.set(GameState::Pause);
-                            return;
-                        }
+    for event in keyboard_input_events.read() {
+        let key_code = event.key_code;
+        if event.state == ButtonState::Pressed {
+            match *current_state.get() {
+                GameState::InGame => {
+                    if key_code == KeyCode::Escape {
+                        let _ = next_state.set(GameState::Pause);
+                        return;
                     }
-                    _ => {
-                        if key_code == KeyCode::Escape {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            app_exit_events.send(AppExit);
-                            return;
-                        } else if key_code == KeyCode::Space {
-                            state.set(GameState::InGame).expect("Unable to start game");
-                            return;
-                        }
+                }
+                _ => {
+                    if key_code == KeyCode::Escape {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        app_exit_events.send(AppExit::Success);
+                        return;
+                    } else if key_code == KeyCode::Space {
+                        next_state.set(GameState::InGame);
+                        return;
                     }
                 }
             }

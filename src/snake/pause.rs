@@ -1,10 +1,13 @@
 use bevy::{
+    app::Update,
     prelude::{
-        App, AssetServer, BuildChildren, Color, Commands, Component, DespawnRecursiveExt, Entity,
-        NodeBundle, Plugin, Query, Res, SystemSet, TextBundle, With,
+        App, AssetServer, BuildChildren, ChildBuild, Color, Commands, Component,
+        DespawnRecursiveExt, Entity, NodeBundle, OnEnter, OnExit, Plugin, Query, Res, SystemSet,
+        Text, TextBundle, With,
     },
-    text::{HorizontalAlign, Text, TextAlignment, TextSection, TextStyle, VerticalAlign},
-    ui::{AlignItems, JustifyContent, Style, Val, UiRect},
+    text::{TextColor, TextFont, TextSpan},
+    ui::{AlignItems, JustifyContent, Node, UiRect, Val},
+    utils::default,
 };
 
 use super::GameState;
@@ -14,64 +17,52 @@ pub struct PausePlugin;
 
 impl Plugin for PausePlugin {
     fn build(&self, app: &mut App) {
-        app.add_system_set(SystemSet::on_enter(GameState::Pause).with_system(setup))
-            .add_system_set(SystemSet::on_exit(GameState::Pause).with_system(teardown));
+        app.add_systems(OnEnter(GameState::Pause), setup);
+        app.add_systems(OnExit(GameState::Pause), teardown);
     }
 }
 
 #[derive(Debug, Component, Clone, Default)]
-struct PauseStateBound;
+struct PauseStateOwned;
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Text
     let font = asset_server.load("fonts/FiraSans-Bold.ttf");
+    let color = TextColor(Color::srgb(0.9, 0.8, 0.9));
     commands
-        .spawn_bundle(NodeBundle {
-            style: Style {
-                // center node
+        .spawn((
+            Node {
                 margin: UiRect::all(Val::Auto),
-                // horizontally center child text
                 justify_content: JustifyContent::Center,
-                // vertically center child text
                 align_items: AlignItems::Center,
-                ..Default::default()
+                ..default()
             },
-            color: Color::NONE.into(),
-            ..Default::default()
-        })
-        .insert(PauseStateBound::default())
+            Text::default(),
+            PauseStateOwned,
+        ))
         .with_children(|parent| {
-            parent.spawn_bundle(TextBundle {
-                text: Text {
-                    sections: vec![
-                        TextSection {
-                            value: "Paused\n".to_string(),
-                            style: TextStyle {
-                                font: font.clone(),
-                                font_size: 50.0,
-                                color: Color::rgb(0.9, 0.8, 0.9),
-                            },
-                        },
-                        TextSection {
-                            value: "Press SPACE to resume..".to_string(),
-                            style: TextStyle {
-                                font: font.clone(),
-                                font_size: 22.0,
-                                color: Color::rgb(0.9, 0.8, 0.9),
-                            },
-                        },
-                    ],
-                    alignment: TextAlignment {
-                        horizontal: HorizontalAlign::Center,
-                        vertical: VerticalAlign::Center,
-                    },
+            parent.spawn((
+                TextSpan::new("Paused\n"),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 50.0,
+                    ..default()
                 },
-                ..Default::default()
-            });
+                color.clone(),
+            ));
+            parent.spawn((
+                TextSpan::new("Press SPACE to resume.."),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 22.0,
+                    ..default()
+                },
+                color.clone(),
+            ));
         });
 }
 
-fn teardown(mut commands: Commands, entity_query: Query<Entity, With<PauseStateBound>>) {
+fn teardown(mut commands: Commands, entity_query: Query<Entity, With<PauseStateOwned>>) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn_recursive();
     }

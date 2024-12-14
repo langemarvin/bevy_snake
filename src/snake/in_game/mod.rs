@@ -5,17 +5,30 @@ mod render;
 use std::f32::consts::PI;
 
 use bevy::{
-    core::FixedTimestep,
-    pbr::{PbrBundle, StandardMaterial, PointLightBundle, AlphaMode, wireframe::Wireframe},
-    prelude::{
-        App, Assets, BuildChildren, Color, Commands, Component, CoreStage, DespawnRecursiveExt,
-        Entity, GlobalTransform, Handle, Mesh, Or, ParallelSystemDescriptorCoercion, Plugin, Query,
-        ResMut, SystemSet, Transform, With, default, shape::{self, Box}, Visibility,
+    app::{FixedUpdate, Update},
+    asset::RenderAssetUsages,
+    color::Srgba,
+    math::Vec3,
+    pbr::{
+        MeshMaterial3d, PointLight,
+        StandardMaterial,
     },
-    render::{render_resource::{PrimitiveTopology, Face}, view::NoFrustumCulling}, math::{Vec2, Vec3},
+    prelude::{
+        default, in_state, AlphaMode, App, Assets, Color, Commands, Component,
+        DespawnRecursiveExt, Entity, Handle, IntoSystemConfigs,
+        Mesh, Mesh3d, OnEnter, OnExit, Or, Plugin, Query, Rectangle, ResMut, Transform, With,
+    },
+    render::{
+        render_resource::{Face, PrimitiveTopology},
+        view::NoFrustumCulling,
+    },
+    time::{Fixed, Time, Virtual},
 };
+use collision::{check_obstacles, spawn_obstacle};
+use movement::move_snakes;
+use render::update_meshes;
 
-use self::{collision::{RoundObstacle, Border}, movement::MoveSnakesLabel};
+use self::collision::{Border, RoundObstacle};
 
 use super::{GameState, Scoreboard};
 
@@ -24,21 +37,24 @@ pub struct InGamePlugin;
 
 impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_system_set(SystemSet::on_enter(GameState::InGame).with_system(try_setup))
-            .add_system_to_stage(
-                CoreStage::PreUpdate,
-                collision::spawn_obstacle.with_run_criteria(FixedTimestep::step(2.0)),
+        app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
+        app.add_systems(OnExit(GameState::InGame), pause_time);
+        app.add_systems(FixedUpdate, spawn_obstacle);
+        app.add_systems(
+            Update,
+            (
+                move_snakes,
+                check_obstacles.after(move_snakes),
+                update_meshes.after(move_snakes),
             )
-            .add_system_set(
-                SystemSet::on_update(GameState::InGame)
-                    .with_system(movement::move_snakes.label(MoveSnakesLabel))
-                    .with_system(collision::check_obstacles.after(MoveSnakesLabel))
-                    .with_system(render::update_meshes.after(MoveSnakesLabel)),
-            );
+                .run_if(in_state(GameState::InGame)),
+        );
+        app.insert_resource(Time::<Fixed>::from_seconds(1.));
     }
 }
 
 #[derive(Debug, Component)]
+#[require(Transform)]
 pub struct Snake {
     pub(self) elements: Vec<SnakeElement>,
     pub(self) body_mesh: Handle<Mesh>,
@@ -90,6 +106,14 @@ impl SnakeElement {
     }
 }
 
+fn pause_time(mut time: ResMut<Time<Virtual>>) {
+    time.pause();
+}
+
+fn unpause_time(mut time: ResMut<Time<Virtual>>) {
+    time.unpause();
+}
+
 fn try_setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -104,18 +128,19 @@ fn try_setup(
     scoreboard.score = 0;
 
     // Snake
-    let snake_mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleStrip));
+    let snake_mesh = meshes.add(Mesh::new(
+        PrimitiveTopology::TriangleStrip,
+        RenderAssetUsages::all(),
+    ));
     let snake_material = materials.add(StandardMaterial {
-        base_color: Color::MIDNIGHT_BLUE,
+        base_color: Color::Srgba(Srgba::BLUE),
         unlit: true,
         cull_mode: Some(Face::Back),
         alpha_mode: AlphaMode::Blend,
         ..Default::default()
     });
-
     commands
-        .spawn()
-        .insert(Snake {
+        .spawn((Snake {
             elements: vec![SnakeElement {
                 length: 1.,
                 x: 0.,
@@ -128,78 +153,60 @@ fn try_setup(
             speed: 1.5,
             width: 0.05,
             change_length: 0.0,
-        })
-        .insert(Transform::from_xyz(0., 0., 0.0))
-        .insert(GlobalTransform::default())
-        .with_children(|parent| {
-            parent
-                .spawn_bundle(PbrBundle {
-                    mesh: snake_mesh.clone_weak(),
-                    material: snake_material.clone_weak(),
-                    transform: Transform::from_xyz(0., 0., 0.0),
-                    ..default()
-                })
-                .insert(NoFrustumCulling);
-        });
-    commands.spawn_bundle(PointLightBundle {
-        ..Default::default()
-    });
+        },
+        Mesh3d(snake_mesh.clone_weak()),
+        MeshMaterial3d(snake_material.clone_weak()),
+        NoFrustumCulling
+    ));
+    commands.spawn(PointLight::default());
 
     // Borders
-    let border_mesh = meshes.add(shape::Quad::new(Vec2::ONE).into());
+    let border_mesh = meshes.add(Rectangle::new(1.0, 1.0));
     let border_material = materials.add(StandardMaterial {
-        base_color: Color::ALICE_BLUE,
+        base_color: Color::Srgba(Srgba::BLUE),
         unlit: true,
         ..Default::default()
     });
-    commands
-        .spawn_bundle(PbrBundle {
-            mesh: border_mesh.clone(),
-            material: border_material.clone(),
-            transform: Transform {
-                translation: Vec3::new(-4., 0., 0.),
-                scale: Vec3::new(0.1, 7.0, 1.),
-                ..default()
-            },
+    commands.spawn((
+        Mesh3d(border_mesh.clone()),
+        MeshMaterial3d(border_material.clone()),
+        Transform {
+            translation: Vec3::new(-4., 0., 0.),
+            scale: Vec3::new(0.1, 7.0, 1.),
             ..default()
-        })
-        .insert(Border);
-    commands
-        .spawn_bundle(PbrBundle {
-            mesh: border_mesh.clone(),
-            material: border_material.clone(),
-            transform: Transform {
-                translation: Vec3::new(4., 0., 0.),
-                scale: Vec3::new(0.1, 7.0, 1.),
-                ..default()
-            },
+        },
+        Border,
+    ));
+    commands.spawn((
+        Mesh3d(border_mesh.clone()),
+        MeshMaterial3d(border_material.clone()),
+        Transform {
+            translation: Vec3::new(4., 0., 0.),
+            scale: Vec3::new(0.1, 7.0, 1.),
             ..default()
-        })
-        .insert(Border);
-    commands
-        .spawn_bundle(PbrBundle {
-            mesh: border_mesh.clone(),
-            material: border_material.clone(),
-            transform: Transform {
-                translation: Vec3::new(0., -3.5, 0.),
-                scale: Vec3::new(8.0, 0.1, 1.),
-                ..default()
-            },
+        },
+        Border,
+    ));
+    commands.spawn((
+        Mesh3d(border_mesh.clone()),
+        MeshMaterial3d(border_material.clone()),
+        Transform {
+            translation: Vec3::new(0., -3.5, 0.),
+            scale: Vec3::new(8.0, 0.1, 1.),
             ..default()
-        })
-        .insert(Border);
-    commands
-        .spawn_bundle(PbrBundle {
-            mesh: border_mesh.clone(),
-            material: border_material.clone(),
-            transform: Transform {
-                translation: Vec3::new(0., 3.5, 0.),
-                scale: Vec3::new(8.0, 0.1, 1.),
-                ..default()
-            },
+        },
+        Border,
+    ));
+    commands.spawn((
+        Mesh3d(border_mesh.clone()),
+        MeshMaterial3d(border_material.clone()),
+        Transform {
+            translation: Vec3::new(0., 3.5, 0.),
+            scale: Vec3::new(8.0, 0.1, 1.),
             ..default()
-        })
-        .insert(Border);
+        },
+        Border,
+    ));
 }
 
 pub fn teardown(

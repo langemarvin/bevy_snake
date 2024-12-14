@@ -1,37 +1,39 @@
 use std::f32::consts::PI;
 
 use bevy::{
-    core::Time,
-    input::Input,
-    prelude::{KeyCode, Query, Res, SystemLabel, Transform, With, Local, Or, Without}, math::{Quat, Vec3}, render::{camera::Camera3d}, pbr::PointLight,
+    input::ButtonInput,
+    math::{Quat, Vec3},
+    pbr::PointLight,
+    prelude::{Camera3d, KeyCode, Local, ParamSet, Query, Res, Transform, With, Without},
+    time::{Time, Virtual},
 };
 
 use super::{Snake, SnakeElement};
 
-#[derive(SystemLabel, PartialEq, Eq, Hash, Debug, Clone)]
-pub struct MoveSnakesLabel;
-
 pub fn move_snakes(
-    time: Res<Time>,
-    inputs: Res<Input<KeyCode>>,
+    inputs: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Virtual>>,
     mut snakes_query: Query<&mut Snake>,
-    mut camera_query: Query<&mut Transform, (With<Camera3d>, Without<PointLight>)>,
-    mut light_query: Query<&mut Transform, (With<PointLight>, Without<Camera3d>)>,
-    mut camera_direction: Local<f32>
+    mut param_set: ParamSet<(
+        Query<&mut Transform, (With<Camera3d>, Without<PointLight>)>,
+        Query<&mut Transform, (With<PointLight>, Without<Camera3d>)>,
+    )>,
+    mut camera_direction: Local<f32>,
 ) {
-    if time.delta_seconds() > 0.5 {
-        return;
-    }
     let mut curvature = 0f32;
-    let speed_multiplier = if inputs.any_pressed([KeyCode::W, KeyCode::Up]) { 2. } else {  1. };
-    if inputs.any_pressed([KeyCode::A, KeyCode::Left]) {
+    let speed_multiplier = if inputs.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
+        2.
+    } else {
+        1.
+    };
+    if inputs.any_pressed([KeyCode::KeyA, KeyCode::ArrowLeft]) {
         curvature -= 1.;
     }
-    if inputs.any_pressed([KeyCode::D, KeyCode::Right]) {
+    if inputs.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
         curvature += 1.;
     }
     for mut snake in snakes_query.iter_mut() {
-        let movement = speed_multiplier * snake.speed * time.delta_seconds();
+        let movement = speed_multiplier * snake.speed * time.delta_secs();
         // Adjust head
         if let Some(head) = snake.elements.last_mut() {
             if head.curvature == curvature {
@@ -71,14 +73,22 @@ pub fn move_snakes(
         // Update camera
         if let Some(head) = snake.elements.last_mut() {
             let (x, y, direction) = head.pos(head.length);
-            let mut camera_transform = camera_query.single_mut(); 
-            let target_direction = direction - 0.5 * PI;
-            let speed = ((target_direction - *camera_direction) * 0.2).abs().min(0.2).max(0.01);
-            let new_rotation = *camera_direction + (target_direction - *camera_direction) * speed;
-            camera_transform.rotation = Quat::from_euler(bevy::math::EulerRot::XYZ, 0., 0., new_rotation);
-            camera_transform.translation = Vec3::new(x, y, 1.0);
-            *camera_direction = new_rotation;
-            for mut light_transform in light_query.iter_mut() {
+            {
+                let mut camera_query = param_set.p0();
+                let mut camera_transform = camera_query.single_mut();
+                let target_direction = direction - 0.5 * PI;
+                let speed = ((target_direction - *camera_direction) * 0.2)
+                    .abs()
+                    .min(0.2)
+                    .max(0.01);
+                let new_rotation =
+                    *camera_direction + (target_direction - *camera_direction) * speed;
+                camera_transform.rotation =
+                    Quat::from_euler(bevy::math::EulerRot::XYZ, 0., 0., new_rotation);
+                camera_transform.translation = Vec3::new(x, y, 1.0);
+                *camera_direction = new_rotation;
+            }
+            for mut light_transform in param_set.p1().iter_mut() {
                 light_transform.translation = Vec3::new(x, y, 1.0);
             }
         }
