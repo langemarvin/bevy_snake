@@ -1,33 +1,37 @@
 mod snake;
 
-use bevy::{log::Level, prelude::*, render::renderer::RenderDevice};
+use bevy::{log::Level, prelude::*, render::renderer::RenderDevice, window::WindowResolution};
 use snake::{
     game_over::GameOverPlugin, handle_core_input, in_game::InGamePlugin, pause::PausePlugin, setup, update_scoreboard_text, GameState, Scoreboard
 };
 
 fn main() {
     let mut app = App::new();
-    #[cfg(target_arch = "wasm32")]
-    {
-        app.insert_resource(WindowDescriptor {
-            // NOTE: Prevent canvas size change on zomm to avoid texture creation out of device limits
-            scale_factor_override: Some(1.0),
-            canvas: Some("#bevy_snake".to_string()),
-            ..Default::default()
-        });
-    }
+    //#[cfg(target_arch = "wasm32")]
     /*app.insert_resource(LogPlugin {
         level: Level::INFO,
         filter: "wgpu=warn".to_string(),
     });*/
-    app.add_plugins(DefaultPlugins)
+    #[cfg(target_arch = "wasm32")]
+    app.add_plugins(DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                resolution: WindowResolution::default().with_scale_factor_override(1.),
+                canvas: Some("#bevy_snake".to_string()),
+                ..default()
+            }),
+            ..default()
+        })
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_plugins(DefaultPlugins);
+    app.add_plugins((InGamePlugin, PausePlugin, GameOverPlugin))
         .init_resource::<Scoreboard>()
         .add_systems(Startup, (setup, adjust_window_size))
         .add_systems(PreUpdate, handle_touch_input)
         .add_systems(PostUpdate, update_scoreboard_text)
         .add_systems(Update, handle_core_input)
-        .init_state::<GameState>()
-        .add_plugins((InGamePlugin, PausePlugin, GameOverPlugin));
+        .init_state::<GameState>();
     app.run();
 }
 
