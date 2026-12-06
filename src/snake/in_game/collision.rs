@@ -1,16 +1,14 @@
-use std::ops::{Add, Range};
+use std::ops::Range;
 
 use bevy::{
-    math::{
-        bounding::{Aabb2d, Aabb3d, BoundingCircle, IntersectsVolume},
-        Vec2, Vec3, Vec3Swizzles,
-    },
+    math::Vec2,
+    mesh::{SphereKind, SphereMeshBuilder},
     pbr::{MeshMaterial3d, StandardMaterial},
     prelude::{
-        info, AnyOf, Assets, Color, Commands, Component, Entity, Mesh, Mesh2d, Mesh3d, NextState,
-        Query, Res, ResMut, Sphere, State, Transform,
+        AnyOf, Assets, Color, Commands, Component, Entity, Mesh, Mesh3d, NextState, Query, Res,
+        ResMut, State, Transform,
     },
-    render::mesh::SphereMeshBuilder,
+    shape::{Aabb2d, BoundingCircle, IntersectsVolume},
 };
 use rand::Rng;
 
@@ -52,7 +50,7 @@ pub fn check_obstacles(
     for (mut snake, snake_transform) in snakes_query.iter_mut() {
         if let Some(head) = snake.elements.last() {
             let (x, y, _) = head.pos(head.length);
-            let pos = snake_transform.translation.xy().add(Vec2::new(x, y));
+            let pos = snake_transform.translation.truncate() + Vec2::new(x, y);
             // Check tale
             {
                 let mut pos = 0.;
@@ -91,7 +89,7 @@ pub fn check_obstacles(
                         game_over = true;
                     }
                 } else if let Some(obstacle) = round_obstacle {
-                    let distance = pos.distance(transform.translation.xy());
+                    let distance = pos.distance(transform.translation.truncate());
                     if distance < snake.width + obstacle.radius {
                         // Despawn obstacle
                         commands.entity(entity).despawn();
@@ -133,7 +131,7 @@ pub fn spawn_obstacle(
         for (snake, snake_transform) in snakes_query.iter() {
             if let Some(head) = snake.elements.last() {
                 let (x, y, _) = head.pos(head.length);
-                let pos = snake_transform.translation.xy().add(Vec2::new(x, y));
+                let pos = snake_transform.translation.truncate() + Vec2::new(x, y);
                 if obstacle_pos.distance(pos) < 0.5 {
                     continue 'attempt;
                 }
@@ -144,7 +142,7 @@ pub fn spawn_obstacle(
         let radius = (1.5 - strength) * 0.05;
         let mesh = meshes.add(SphereMeshBuilder::new(
             radius,
-            bevy::render::mesh::SphereKind::Ico { subdivisions: 5 },
+            SphereKind::Ico { subdivisions: 5 },
         ));
         let material = materials.add(StandardMaterial {
             base_color: Color::srgb(1.0 - strength, 0., strength),

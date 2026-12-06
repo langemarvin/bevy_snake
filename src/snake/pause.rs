@@ -1,14 +1,4 @@
-use bevy::{
-    app::Update,
-    prelude::{
-        App, AssetServer, BuildChildren, ChildBuild, Color, Commands, Component,
-        DespawnRecursiveExt, Entity, NodeBundle, OnEnter, OnExit, Plugin, Query, Res, SystemSet,
-        Text, TextBundle, With,
-    },
-    text::{TextColor, TextFont, TextSpan},
-    ui::{AlignItems, JustifyContent, Node, UiRect, Val},
-    utils::default,
-};
+use bevy::prelude::*;
 
 use super::GameState;
 
@@ -27,7 +17,7 @@ struct PauseStateOwned;
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Text
-    let font = asset_server.load("fonts/FiraSans-Bold.ttf");
+    let font = asset_server.load::<Font>("fonts/FiraSans-Bold.ttf");
     let color = TextColor(Color::srgb(0.9, 0.8, 0.9));
     commands
         .spawn((
@@ -44,8 +34,8 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
             parent.spawn((
                 TextSpan::new("Paused\n"),
                 TextFont {
-                    font: font.clone(),
-                    font_size: 50.0,
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(50.0),
                     ..default()
                 },
                 color.clone(),
@@ -53,8 +43,8 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
             parent.spawn((
                 TextSpan::new("Press SPACE to resume.."),
                 TextFont {
-                    font: font.clone(),
-                    font_size: 22.0,
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(22.0),
                     ..default()
                 },
                 color.clone(),
@@ -64,6 +54,6 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
 
 fn teardown(mut commands: Commands, entity_query: Query<Entity, With<PauseStateOwned>>) {
     for entity in entity_query.iter() {
-        commands.entity(entity).despawn_recursive();
+        commands.entity(entity).despawn();
     }
 }
