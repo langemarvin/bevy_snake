@@ -1,8 +1,8 @@
 use std::f32::consts::PI;
 
 use bevy::{
+    mesh::{Indices, VertexAttributeValues},
     prelude::{Assets, Mesh, Query, ResMut},
-    render::mesh::{Indices, VertexAttributeValues},
 };
 
 use super::Snake;
@@ -10,7 +10,7 @@ use super::Snake;
 pub fn update_meshes(mut meshes: ResMut<Assets<Mesh>>, snakes_query: Query<&Snake>) {
     for snake in snakes_query.iter() {
         let width = snake.width;
-        let mesh = meshes.get_mut(&snake.body_mesh).unwrap();
+        let mut mesh = meshes.get_mut(&snake.body_mesh).unwrap();
         let previous_len = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .map(VertexAttributeValues::len)

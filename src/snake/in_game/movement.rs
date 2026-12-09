@@ -3,8 +3,9 @@ use std::f32::consts::PI;
 use bevy::{
     input::ButtonInput,
     math::{Quat, Vec3},
-    pbr::PointLight,
-    prelude::{Camera3d, KeyCode, Local, ParamSet, Query, Res, Transform, With, Without},
+    prelude::{
+        Camera3d, KeyCode, Local, ParamSet, PointLight, Query, Res, Transform, With, Without,
+    },
     time::{Time, Virtual},
 };
 
@@ -75,7 +76,9 @@ pub fn move_snakes(
             let (x, y, direction) = head.pos(head.length);
             {
                 let mut camera_query = param_set.p0();
-                let mut camera_transform = camera_query.single_mut();
+                let Ok(mut camera_transform) = camera_query.single_mut() else {
+                    continue;
+                };
                 let target_direction = direction - 0.5 * PI;
                 let speed = ((target_direction - *camera_direction) * 0.2)
                     .abs()

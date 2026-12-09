@@ -5,24 +5,13 @@ mod render;
 use std::f32::consts::PI;
 
 use bevy::{
-    app::{FixedUpdate, Update},
     asset::RenderAssetUsages,
+    camera::visibility::NoFrustumCulling,
     color::Srgba,
-    math::Vec3,
-    pbr::{
-        MeshMaterial3d, PointLight,
-        StandardMaterial,
-    },
-    prelude::{
-        default, in_state, AlphaMode, App, Assets, Color, Commands, Component,
-        DespawnRecursiveExt, Entity, Handle, IntoSystemConfigs,
-        Mesh, Mesh3d, OnEnter, OnExit, Or, Plugin, Query, Rectangle, ResMut, Transform, With,
-    },
-    render::{
-        render_resource::{Face, PrimitiveTopology},
-        view::NoFrustumCulling,
-    },
-    time::{Fixed, Time, Virtual},
+    mesh::PrimitiveTopology,
+    prelude::*,
+    render::render_resource::Face,
+    time::{Fixed, Virtual},
 };
 use collision::{check_obstacles, spawn_obstacle};
 use movement::move_snakes;
@@ -58,7 +47,6 @@ impl Plugin for InGamePlugin {
 pub struct Snake {
     pub(self) elements: Vec<SnakeElement>,
     pub(self) body_mesh: Handle<Mesh>,
-    pub(self) material: Handle<StandardMaterial>,
     pub(self) speed: f32,
     pub(self) width: f32,
     pub(self) change_length: f32,
@@ -139,8 +127,8 @@ fn try_setup(
         alpha_mode: AlphaMode::Blend,
         ..Default::default()
     });
-    commands
-        .spawn((Snake {
+    commands.spawn((
+        Snake {
             elements: vec![SnakeElement {
                 length: 1.,
                 x: 0.,
@@ -149,14 +137,13 @@ fn try_setup(
                 direction: PI,
             }],
             body_mesh: snake_mesh.clone(),
-            material: snake_material.clone(),
             speed: 1.5,
             width: 0.05,
             change_length: 0.0,
         },
-        Mesh3d(snake_mesh.clone_weak()),
-        MeshMaterial3d(snake_material.clone_weak()),
-        NoFrustumCulling
+        Mesh3d(snake_mesh),
+        MeshMaterial3d(snake_material),
+        NoFrustumCulling,
     ));
     commands.spawn(PointLight::default());
 
@@ -214,6 +201,6 @@ pub fn teardown(
     entity_query: Query<Entity, Or<(With<Snake>, With<RoundObstacle>, With<Border>)>>,
 ) {
     for entity in entity_query.iter() {
-        commands.entity(entity).despawn_recursive();
+        commands.entity(entity).despawn();
     }
 }

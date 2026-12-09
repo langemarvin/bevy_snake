@@ -2,10 +2,13 @@ pub mod game_over;
 pub mod in_game;
 pub mod pause;
 
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::app::AppExit;
 use bevy::{
-    app::AppExit, input::{keyboard::KeyboardInput, ButtonState}, prelude::{
-        AssetServer, BuildChildren, Camera, Camera2d, Camera3d, Color, Commands, Component, EventReader, EventWriter, KeyCode, NextState, OrthographicProjection, Projection, Res, ResMut, Resource, Single, State, States, SystemSet, Text, With
-    }, render::camera::ScalingMode, text::{TextColor, TextFont, TextSpan}, ui::{IsDefaultUiCamera, Node, PositionType, Val}, utils::default
+    camera::ScalingMode,
+    input::{keyboard::KeyboardInput, ButtonState},
+    prelude::*,
+    ui::IsDefaultUiCamera,
 };
 
 #[derive(Clone, Default, Eq, PartialEq, Debug, Hash, States, SystemSet)]
@@ -32,25 +35,29 @@ pub fn update_scoreboard_text(
 
 pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Ui
-    commands.spawn((Camera { order: 1, ..Default::default()}, Camera2d, IsDefaultUiCamera));
+    commands.spawn((
+        Camera {
+            order: 1,
+            ..Default::default()
+        },
+        Camera2d,
+        IsDefaultUiCamera,
+    ));
     // Camera
-    //let mut camera = OrthographicCameraBundle::new_3d();
-    //let mut camera = PerspectiveCameraBundle::new_3d();
-    //camera.orthographic_projection.scale = 1.8;
-    //camera.perspective_projection.aspect_ratio = 0.5;
-    //camera.transform = Transform::from_xyz(0.0, 0.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y);
     commands.spawn((
         Camera3d::default(),
         Projection::Orthographic(OrthographicProjection {
             scale: 1.8,
-            scaling_mode: ScalingMode::FixedVertical { viewport_height: 5. },
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: 5.,
+            },
             ..OrthographicProjection::default_3d()
         }),
     ));
     // Scoreboard
     let font = TextFont {
-        font: asset_server.load("fonts/FiraSans-Bold.ttf"),
-        font_size: 30.0,
+        font: asset_server.load::<Font>("fonts/FiraSans-Bold.ttf").into(),
+        font_size: FontSize::Px(30.0),
         ..default()
     };
     let color = TextColor(Color::srgb(0.9, 0.8, 0.9));
@@ -70,27 +77,27 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         .with_child((TextSpan::default(), Score, font, color));
 }
 
-/// Sends the AppExit event whenever the "esc" key is pressed.
+/// Sends the AppExit message whenever the "esc" key is pressed.
 pub fn handle_core_input(
     current_state: Res<State<GameState>>,
     mut next_state: ResMut<NextState<GameState>>,
-    mut keyboard_input_events: EventReader<KeyboardInput>,
-    mut app_exit_events: EventWriter<AppExit>,
+    mut keyboard_input: MessageReader<KeyboardInput>,
+    #[cfg(not(target_arch = "wasm32"))] mut app_exit: MessageWriter<AppExit>,
 ) {
-    for event in keyboard_input_events.read() {
+    for event in keyboard_input.read() {
         let key_code = event.key_code;
         if event.state == ButtonState::Pressed {
             match *current_state.get() {
                 GameState::InGame => {
                     if key_code == KeyCode::Escape {
-                        let _ = next_state.set(GameState::Pause);
+                        next_state.set(GameState::Pause);
                         return;
                     }
                 }
                 _ => {
                     if key_code == KeyCode::Escape {
                         #[cfg(not(target_arch = "wasm32"))]
-                        app_exit_events.send(AppExit::Success);
+                        app_exit.write(AppExit::Success);
                         return;
                     } else if key_code == KeyCode::Space {
                         next_state.set(GameState::InGame);

@@ -1,12 +1,4 @@
-use bevy::{
-    prelude::{
-        App, AssetServer, BuildChildren, ChildBuild, Color, Commands, Component,
-        DespawnRecursiveExt, Entity, OnEnter, OnExit, Plugin, Query, Res, Text, With,
-    },
-    text::{TextColor, TextFont, TextSpan},
-    ui::{AlignItems, JustifyContent, Node, UiRect, Val},
-    utils::default,
-};
+use bevy::prelude::*;
 
 use super::{in_game, GameState, Scoreboard};
 
@@ -25,7 +17,7 @@ struct GameOverStateOwned;
 
 fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<AssetServer>) {
     // Text
-    let font = asset_server.load("fonts/FiraSans-Bold.ttf");
+    let font = asset_server.load::<Font>("fonts/FiraSans-Bold.ttf");
     let color = TextColor(Color::srgb(0.9, 0.8, 0.9));
     commands
         .spawn((
@@ -42,8 +34,8 @@ fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<
             parent.spawn((
                 TextSpan::new("Game Over\n"),
                 TextFont {
-                    font: font.clone(),
-                    font_size: 70.0,
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(70.0),
                     ..default()
                 },
                 color.clone(),
@@ -51,8 +43,8 @@ fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<
             parent.spawn((
                 TextSpan::new(format!("{}\n", scoreboard.score)),
                 TextFont {
-                    font: font.clone(),
-                    font_size: 70.0,
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(70.0),
                     ..default()
                 },
                 color.clone(),
@@ -60,8 +52,8 @@ fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<
             parent.spawn((
                 TextSpan::new("Press SPACE to restart.."),
                 TextFont {
-                    font: font.clone(),
-                    font_size: 22.0,
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(22.0),
                     ..default()
                 },
                 color.clone(),
@@ -71,6 +63,6 @@ fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<
 
 fn teardown(mut commands: Commands, entity_query: Query<Entity, With<GameOverStateOwned>>) {
     for entity in entity_query.iter() {
-        commands.entity(entity).despawn_recursive();
+        commands.entity(entity).despawn();
     }
 }
