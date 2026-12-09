@@ -142,10 +142,11 @@ pub fn spawn_obstacle(
         let radius = (1.5 - strength) * 0.05;
         let mesh = meshes.add(SphereMeshBuilder::new(
             radius,
-            SphereKind::Ico { subdivisions: 5 },
+            SphereKind::Ico { subdivisions: 2 },
         ));
         let material = materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0 - strength, 0., strength),
+            base_color: Color::srgb(1.0, 0.28 + 0.36 * strength, 0.14 + 0.17 * strength),
+            perceptual_roughness: 0.28,
             ..Default::default()
         });
         let length_growth = strength * 2.0;
@@ -155,7 +156,7 @@ pub fn spawn_obstacle(
             RoundObstacle { radius },
             Mesh3d(mesh),
             MeshMaterial3d(material),
-            Transform::from_xyz(x, y, 0.),
+            Transform::from_xyz(x, y, radius + 0.008),
             Growth {
                 length: length_growth,
                 width: width_growth,

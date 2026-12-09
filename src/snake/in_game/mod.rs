@@ -7,17 +7,15 @@ use std::f32::consts::PI;
 use bevy::{
     asset::RenderAssetUsages,
     camera::visibility::NoFrustumCulling,
-    color::Srgba,
     mesh::PrimitiveTopology,
     prelude::*,
-    render::render_resource::Face,
     time::{Fixed, Virtual},
 };
 use collision::{check_obstacles, spawn_obstacle};
 use movement::move_snakes;
 use render::update_meshes;
 
-use self::collision::{Border, RoundObstacle};
+use self::collision::RoundObstacle;
 
 use super::{GameState, Scoreboard};
 
@@ -28,6 +26,7 @@ impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
+        app.add_systems(Startup, render::spawn_arena);
         app.add_systems(FixedUpdate, spawn_obstacle);
         app.add_systems(
             Update,
@@ -47,6 +46,8 @@ impl Plugin for InGamePlugin {
 pub struct Snake {
     pub(self) elements: Vec<SnakeElement>,
     pub(self) body_mesh: Handle<Mesh>,
+    pub(self) head_visual: Entity,
+    pub(self) tail_visual: Entity,
     pub(self) speed: f32,
     pub(self) width: f32,
     pub(self) change_length: f32,
@@ -117,88 +118,83 @@ fn try_setup(
 
     // Snake
     let snake_mesh = meshes.add(Mesh::new(
-        PrimitiveTopology::TriangleStrip,
+        PrimitiveTopology::TriangleList,
         RenderAssetUsages::all(),
     ));
     let snake_material = materials.add(StandardMaterial {
-        base_color: Color::Srgba(Srgba::BLUE),
-        unlit: true,
-        cull_mode: Some(Face::Back),
-        alpha_mode: AlphaMode::Blend,
-        ..Default::default()
+        base_color: Color::srgb(0.09, 0.72, 0.44),
+        perceptual_roughness: 0.36,
+        ..default()
     });
-    commands.spawn((
-        Snake {
-            elements: vec![SnakeElement {
-                length: 1.,
-                x: 0.,
-                y: 0.,
-                curvature: 0.,
-                direction: PI,
-            }],
-            body_mesh: snake_mesh.clone(),
-            speed: 1.5,
-            width: 0.05,
-            change_length: 0.0,
-        },
-        Mesh3d(snake_mesh),
-        MeshMaterial3d(snake_material),
-        NoFrustumCulling,
-    ));
-    commands.spawn(PointLight::default());
-
-    // Borders
-    let border_mesh = meshes.add(Rectangle::new(1.0, 1.0));
-    let border_material = materials.add(StandardMaterial {
-        base_color: Color::Srgba(Srgba::BLUE),
-        unlit: true,
-        ..Default::default()
+    let head_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.33, 0.92, 0.55),
+        perceptual_roughness: 0.36,
+        ..default()
     });
-    commands.spawn((
-        Mesh3d(border_mesh.clone()),
-        MeshMaterial3d(border_material.clone()),
-        Transform {
-            translation: Vec3::new(-4., 0., 0.),
-            scale: Vec3::new(0.1, 7.0, 1.),
-            ..default()
-        },
-        Border,
-    ));
-    commands.spawn((
-        Mesh3d(border_mesh.clone()),
-        MeshMaterial3d(border_material.clone()),
-        Transform {
-            translation: Vec3::new(4., 0., 0.),
-            scale: Vec3::new(0.1, 7.0, 1.),
-            ..default()
-        },
-        Border,
-    ));
-    commands.spawn((
-        Mesh3d(border_mesh.clone()),
-        MeshMaterial3d(border_material.clone()),
-        Transform {
-            translation: Vec3::new(0., -3.5, 0.),
-            scale: Vec3::new(8.0, 0.1, 1.),
-            ..default()
-        },
-        Border,
-    ));
-    commands.spawn((
-        Mesh3d(border_mesh.clone()),
-        MeshMaterial3d(border_material.clone()),
-        Transform {
-            translation: Vec3::new(0., 3.5, 0.),
-            scale: Vec3::new(8.0, 0.1, 1.),
-            ..default()
-        },
-        Border,
-    ));
+    let eye_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.97, 0.97, 0.87),
+        ..default()
+    });
+    let pupil_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.025, 0.053, 0.048),
+        ..default()
+    });
+    let sphere = meshes.add(Sphere::new(1.0));
+    let head_visual = commands
+        .spawn((
+            Mesh3d(sphere.clone()),
+            MeshMaterial3d(head_material),
+            Transform::from_scale(Vec3::splat(0.05)),
+        ))
+        .with_children(|head| {
+            for side in [-1.0, 1.0] {
+                head.spawn((
+                    Mesh3d(sphere.clone()),
+                    MeshMaterial3d(eye_material.clone()),
+                    Transform::from_xyz(0.35, side * 0.53, 0.71).with_scale(Vec3::splat(0.29)),
+                ));
+                head.spawn((
+                    Mesh3d(sphere.clone()),
+                    MeshMaterial3d(pupil_material.clone()),
+                    Transform::from_xyz(0.43, side * 0.53, 0.93).with_scale(Vec3::splat(0.14)),
+                ));
+            }
+        })
+        .id();
+    let tail_visual = commands
+        .spawn((
+            Mesh3d(sphere),
+            MeshMaterial3d(snake_material.clone()),
+            Transform::from_scale(Vec3::splat(0.05)),
+        ))
+        .id();
+    commands
+        .spawn((
+            Snake {
+                elements: vec![SnakeElement {
+                    length: 1.0,
+                    x: 0.0,
+                    y: 0.0,
+                    curvature: 0.0,
+                    direction: PI,
+                }],
+                body_mesh: snake_mesh.clone(),
+                head_visual,
+                tail_visual,
+                speed: 1.5,
+                width: 0.05,
+                change_length: 0.0,
+            },
+            Mesh3d(snake_mesh),
+            MeshMaterial3d(snake_material),
+            NoFrustumCulling,
+        ))
+        .add_children(&[head_visual, tail_visual]);
 }
 
 pub fn teardown(
     mut commands: Commands,
-    entity_query: Query<Entity, Or<(With<Snake>, With<RoundObstacle>, With<Border>)>>,
+    entity_query: Query<Entity, Or<(With<Snake>, With<RoundObstacle>)>>,
 ) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn();
