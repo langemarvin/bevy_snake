@@ -36,15 +36,6 @@ pub fn update_scoreboard_text(
 }
 
 pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    // Ui
-    commands.spawn((
-        Camera {
-            order: 1,
-            ..Default::default()
-        },
-        Camera2d,
-        IsDefaultUiCamera,
-    ));
     // Close overhead view; the camera follows the head and gradually
     // rotates with the snake's heading during gameplay.
     commands.insert_resource(ClearColor(Color::srgb(0.018, 0.028, 0.060)));
@@ -53,36 +44,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         brightness: 8.0,
         ..default()
     });
-    commands.spawn((
-        Camera3d::default(),
-        // Built-in HDR post-processing: only highlights contribute to
-        // bloom, so terrain and the HUD stay crisp.
-        Tonemapping::TonyMcMapface,
-        Bloom {
-            intensity: 0.18,
-            low_frequency_boost: 0.55,
-            max_mip_dimension: 256,
-            prefilter: BloomPrefilter {
-                threshold: 1.0,
-                threshold_softness: 0.35,
-            },
-            ..Bloom::OLD_SCHOOL
-        },
-        Transform::from_translation(
-            Vec3::Z * (in_game::planet::GLOBE_RADIUS + 3.1) - Vec3::X * 1.8,
-        )
-        .looking_at(
-            Vec3::Z * in_game::planet::GLOBE_RADIUS + Vec3::X * 0.18,
-            Vec3::X,
-        ),
-        Projection::Orthographic(OrthographicProjection {
-            scaling_mode: ScalingMode::AutoMin {
-                min_width: 3.45,
-                min_height: 3.45,
-            },
-            ..OrthographicProjection::default_3d()
-        }),
-    ));
+    spawn_game_camera(&mut commands);
     commands.spawn((
         DirectionalLight {
             illuminance: 12_000.0,
@@ -144,5 +106,62 @@ pub fn handle_core_input(
                 }
             }
         }
+    }
+}
+
+fn spawn_game_camera(commands: &mut Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        // Render HUD and 3D scene via one native HDR camera. A second,
+        // non-HDR UI camera sharing the window can overwrite the bloom
+        // render target with a black frame.
+        IsDefaultUiCamera,
+        // Built-in HDR post-processing: only highlights contribute to
+        // bloom, so terrain and the HUD stay crisp.
+        Tonemapping::TonyMcMapface,
+        Bloom {
+            intensity: 0.18,
+            low_frequency_boost: 0.55,
+            max_mip_dimension: 256,
+            prefilter: BloomPrefilter {
+                threshold: 1.0,
+                threshold_softness: 0.35,
+            },
+            ..Bloom::OLD_SCHOOL
+        },
+        Transform::from_translation(
+            Vec3::Z * (in_game::planet::GLOBE_RADIUS + 3.1) - Vec3::X * 1.8,
+        )
+        .looking_at(
+            Vec3::Z * in_game::planet::GLOBE_RADIUS + Vec3::X * 0.18,
+            Vec3::X,
+        ),
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::AutoMin {
+                min_width: 3.45,
+                min_height: 3.45,
+            },
+            ..OrthographicProjection::default_3d()
+        }),
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hud_and_bloom_share_one_native_camera() {
+        let mut app = App::new();
+        app.add_systems(Startup, |mut commands: Commands| {
+            spawn_game_camera(&mut commands)
+        });
+        app.update();
+        let world = app.world_mut();
+        let mut camera = world.query_filtered::<Entity, With<Camera>>();
+        assert_eq!(camera.iter(world).count(), 1);
+        let mut hdr_ui_camera = world
+            .query_filtered::<Entity, (With<Camera3d>, With<Bloom>, With<IsDefaultUiCamera>)>();
+        assert_eq!(hdr_ui_camera.iter(world).count(), 1);
     }
 }
