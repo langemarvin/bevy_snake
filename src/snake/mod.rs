@@ -45,6 +45,8 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     ));
     // Keep the entire arena in an orthographic overhead view. The slight tilt
     // reveals height without changing the controls or the XY playfield.
+    // AutoMin chooses the largest fit at every window aspect ratio, including
+    // portrait phones; the floor measures 8.22 x 7.22 world units.
     commands.insert_resource(ClearColor(Color::srgb(0.022, 0.045, 0.065)));
     commands.insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.79, 0.88, 1.0),
@@ -56,8 +58,8 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         Transform::from_xyz(0.0, -3.4, 12.0).looking_at(Vec3::ZERO, Vec3::Y),
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::AutoMin {
-                min_width: 9.3,
-                min_height: 8.6,
+                min_width: 8.55,
+                min_height: 7.35,
             },
             ..OrthographicProjection::default_3d()
         }),

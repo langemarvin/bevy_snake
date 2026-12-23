@@ -50,7 +50,7 @@ fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<
                 color.clone(),
             ));
             parent.spawn((
-                TextSpan::new("Press SPACE to restart.."),
+                TextSpan::new("Press SPACE or tap to restart"),
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(22.0),

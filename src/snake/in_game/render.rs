@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 
 use bevy::{mesh::Indices, prelude::*};
 
-use super::{collision::Border, Snake, SnakeElement};
+use super::{Snake, SnakeElement};
 
 const RING_SIDES: usize = 12;
 const CURVE_STEP: f32 = 0.04;
@@ -62,7 +62,6 @@ pub fn spawn_arena(
             Mesh3d(block.clone()),
             MeshMaterial3d(rail.clone()),
             Transform::from_xyz(x, y, 0.10).with_scale(Vec3::new(width, length, 0.20)),
-            Border,
         ));
     }
 }

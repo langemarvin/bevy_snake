@@ -1,15 +1,19 @@
 use bevy::{
     input::ButtonInput,
-    prelude::{KeyCode, Query, Res},
-    time::{Time, Virtual},
+    prelude::{Entity, KeyCode, Query, Res, Single, Touches, Transform, Vec2, Window, With},
+    time::{Fixed, Time},
+    window::PrimaryWindow,
 };
 
-use super::{Snake, SnakeElement};
+use super::{ai::choose_curvature, collision::Body, food::Food, Snake, SnakeElement};
 
 pub fn move_snakes(
     inputs: Res<ButtonInput<KeyCode>>,
-    time: Res<Time<Virtual>>,
-    mut snakes_query: Query<&mut Snake>,
+    time: Res<Time<Fixed>>,
+    mut snakes_query: Query<(Entity, &mut Snake)>,
+    food: Query<&Transform, With<Food>>,
+    touches: Res<Touches>,
+    window: Single<&Window, With<PrimaryWindow>>,
 ) {
     let mut curvature = 0f32;
     let speed_multiplier = if inputs.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
@@ -23,7 +27,25 @@ pub fn move_snakes(
     if inputs.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
         curvature += 1.;
     }
-    for mut snake in snakes_query.iter_mut() {
+    if let Some(touch) = touches.iter().next() {
+        curvature = if touch.position().x < window.width() * 0.5 {
+            -1.0
+        } else {
+            1.0
+        };
+    }
+    let bodies: Vec<_> = snakes_query.iter().map(|(e, s)| Body::new(e, &s)).collect();
+    let fruit: Vec<Vec2> = food.iter().map(|f| f.translation.truncate()).collect();
+    for (entity, mut snake) in snakes_query.iter_mut() {
+        let (curvature, speed_multiplier) = if snake.bot.is_some() {
+            let body = bodies
+                .iter()
+                .find(|body| body.entity == entity)
+                .expect("snapshot for each snake");
+            (choose_curvature(body, &bodies, &fruit), 1.0)
+        } else {
+            (curvature, speed_multiplier)
+        };
         let movement = speed_multiplier * snake.speed * time.delta_secs();
         // Adjust head
         if let Some(head) = snake.elements.last_mut() {

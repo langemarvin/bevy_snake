@@ -1,4 +1,6 @@
+mod ai;
 mod collision;
+mod food;
 mod movement;
 mod render;
 
@@ -11,11 +13,13 @@ use bevy::{
     prelude::*,
     time::{Fixed, Virtual},
 };
-use collision::{check_obstacles, spawn_obstacle};
+use collision::check_collisions;
+use food::{spawn_food, Food};
 use movement::move_snakes;
 use render::update_meshes;
 
-use self::collision::RoundObstacle;
+use self::collision::{inside_arena, Body};
+use rand::Rng;
 
 use super::{GameState, Scoreboard};
 
@@ -27,17 +31,14 @@ impl Plugin for InGamePlugin {
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
         app.add_systems(Startup, render::spawn_arena);
-        app.add_systems(FixedUpdate, spawn_obstacle);
         app.add_systems(
-            Update,
-            (
-                move_snakes,
-                check_obstacles.after(move_snakes),
-                update_meshes.after(move_snakes),
-            )
+            FixedUpdate,
+            (move_snakes, check_collisions, spawn_bots, spawn_food)
+                .chain()
                 .run_if(in_state(GameState::InGame)),
         );
-        app.insert_resource(Time::<Fixed>::from_seconds(1.));
+        app.add_systems(Update, update_meshes.run_if(in_state(GameState::InGame)));
+        app.insert_resource(Time::<Fixed>::from_hz(60.0));
     }
 }
 
@@ -45,6 +46,8 @@ impl Plugin for InGamePlugin {
 #[require(Transform)]
 pub struct Snake {
     pub(self) elements: Vec<SnakeElement>,
+    /// None identifies the player; a slot identifies a computer-controlled snake.
+    pub(self) bot: Option<usize>,
     pub(self) body_mesh: Handle<Mesh>,
     pub(self) head_visual: Entity,
     pub(self) tail_visual: Entity,
@@ -53,7 +56,7 @@ pub struct Snake {
     pub(self) change_length: f32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct SnakeElement {
     pub length: f32,
     pub x: f32,
@@ -108,7 +111,7 @@ fn try_setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut scoreboard: ResMut<Scoreboard>,
-    entity_query: Query<(), Or<(With<Snake>, With<RoundObstacle>)>>,
+    entity_query: Query<(), With<Snake>>,
 ) {
     if entity_query.iter().next().is_some() {
         return;
@@ -116,18 +119,89 @@ fn try_setup(
     // Reset scoreboard
     scoreboard.score = 0;
 
-    // Snake
+    spawn_snake(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        None,
+        Vec2::new(-1.0, 0.0),
+        PI,
+    );
+}
+
+const BOT_COUNT: usize = 3;
+const BOT_LENGTH: f32 = 0.75;
+const BOT_WIDTH: f32 = 0.05;
+
+fn spawn_bots(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    snakes: Query<(Entity, &Snake)>,
+    food: Query<&Transform, With<Food>>,
+) {
+    // At most one spawn per simulation update: deferred spawns cannot overlap.
+    let Some(slot) = (0..BOT_COUNT).find(|slot| !snakes.iter().any(|(_, s)| s.bot == Some(*slot)))
+    else {
+        return;
+    };
+    let bodies: Vec<_> = snakes.iter().map(|(e, s)| Body::new(e, s)).collect();
+    let mut rng = rand::thread_rng();
+    for _ in 0..64 {
+        let head = Vec2::new(rng.gen_range(-3.1..3.1), rng.gen_range(-2.6..2.6));
+        let direction = rng.gen_range(-PI..PI);
+        let forward = Vec2::new(direction.cos(), direction.sin());
+        // Check the entire new body and a short runway ahead before respawning.
+        let safe = (-5..=6).all(|step| {
+            let at = head + forward * (step as f32 * 0.15);
+            inside_arena(at, 0.25)
+                && bodies.iter().all(|body| !body.hits(at, 0.28, false))
+                && food
+                    .iter()
+                    .all(|f| f.translation.truncate().distance(at) > 0.20)
+        });
+        if safe {
+            spawn_snake(
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                Some(slot),
+                head,
+                direction,
+            );
+            return;
+        }
+    }
+    // A crowded arena may have no safe position; retry on the next tick.
+}
+
+fn spawn_snake(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    bot: Option<usize>,
+    head: Vec2,
+    direction: f32,
+) {
+    let (body_color, head_color) = match bot {
+        None => (Color::srgb(0.09, 0.72, 0.44), Color::srgb(0.33, 0.92, 0.55)),
+        Some(0) => (Color::srgb(0.13, 0.40, 0.92), Color::srgb(0.30, 0.68, 1.0)),
+        Some(1) => (Color::srgb(0.77, 0.25, 0.82), Color::srgb(0.98, 0.52, 1.0)),
+        Some(_) => (Color::srgb(0.93, 0.48, 0.12), Color::srgb(1.0, 0.78, 0.26)),
+    };
+    let length = if bot.is_some() { BOT_LENGTH } else { 1.0 };
+    let tail = head - Vec2::new(direction.cos(), direction.sin()) * length;
     let snake_mesh = meshes.add(Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::all(),
     ));
     let snake_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.09, 0.72, 0.44),
+        base_color: body_color,
         perceptual_roughness: 0.36,
         ..default()
     });
     let head_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.33, 0.92, 0.55),
+        base_color: head_color,
         perceptual_roughness: 0.36,
         ..default()
     });
@@ -172,17 +246,18 @@ fn try_setup(
         .spawn((
             Snake {
                 elements: vec![SnakeElement {
-                    length: 1.0,
-                    x: 0.0,
-                    y: 0.0,
+                    length,
+                    x: tail.x,
+                    y: tail.y,
                     curvature: 0.0,
-                    direction: PI,
+                    direction,
                 }],
+                bot,
                 body_mesh: snake_mesh.clone(),
                 head_visual,
                 tail_visual,
-                speed: 1.5,
-                width: 0.05,
+                speed: if bot.is_some() { 1.25 } else { 1.5 },
+                width: BOT_WIDTH,
                 change_length: 0.0,
             },
             Mesh3d(snake_mesh),
@@ -194,9 +269,143 @@ fn try_setup(
 
 pub fn teardown(
     mut commands: Commands,
-    entity_query: Query<Entity, Or<(With<Snake>, With<RoundObstacle>)>>,
+    entity_query: Query<Entity, Or<(With<Snake>, With<Food>)>>,
 ) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_snake(bot: Option<usize>, head: Vec2, direction: f32) -> Snake {
+        let tail = head - Vec2::new(direction.cos(), direction.sin()) * BOT_LENGTH;
+        Snake {
+            bot,
+            elements: vec![SnakeElement {
+                length: BOT_LENGTH,
+                x: tail.x,
+                y: tail.y,
+                curvature: 0.0,
+                direction,
+            }],
+            body_mesh: Handle::default(),
+            head_visual: Entity::PLACEHOLDER,
+            tail_visual: Entity::PLACEHOLDER,
+            speed: 1.25,
+            width: BOT_WIDTH,
+            change_length: 0.0,
+        }
+    }
+
+    fn collision_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<Scoreboard>()
+            .init_resource::<NextState<GameState>>()
+            .add_systems(Update, check_collisions);
+        app
+    }
+
+    #[test]
+    fn bot_eats_and_grows_without_increasing_player_score() {
+        let mut app = collision_app();
+        let bot = app
+            .world_mut()
+            .spawn(test_snake(Some(0), Vec2::ZERO, 0.0))
+            .id();
+        let apple = app
+            .world_mut()
+            .spawn((
+                Food {
+                    radius: 0.09,
+                    growth: 0.65,
+                },
+                Transform::from_xyz(0.06, 0.0, 0.0),
+            ))
+            .id();
+        app.update();
+        assert!(app.world().get_entity(apple).is_err());
+        assert_eq!(app.world().get::<Snake>(bot).unwrap().change_length, 0.65);
+        assert_eq!(app.world().resource::<Scoreboard>().score, 0);
+    }
+
+    #[test]
+    fn player_food_increases_score() {
+        let mut app = collision_app();
+        let player = app
+            .world_mut()
+            .spawn(test_snake(None, Vec2::ZERO, 0.0))
+            .id();
+        app.world_mut().spawn((
+            Food {
+                radius: 0.09,
+                growth: 0.65,
+            },
+            Transform::from_xyz(0.06, 0.0, 0.0),
+        ));
+        app.update();
+        assert_eq!(app.world().resource::<Scoreboard>().score, 1);
+        assert_eq!(
+            app.world().get::<Snake>(player).unwrap().change_length,
+            0.65
+        );
+    }
+
+    #[test]
+    fn dead_bot_respawns_small_without_resetting_player() {
+        let mut app = App::new();
+        app.init_resource::<Scoreboard>()
+            .init_resource::<NextState<GameState>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, (check_collisions, spawn_bots).chain());
+        let player = app
+            .world_mut()
+            .spawn(test_snake(None, Vec2::ZERO, 0.0))
+            .id();
+        let mut old = test_snake(Some(0), Vec2::new(4.0, 0.0), 0.0);
+        old.width = 0.10;
+        old.change_length = 1.0;
+        let old_id = app.world_mut().spawn(old).id();
+        app.world_mut().resource_mut::<Scoreboard>().score = 7;
+        app.update();
+        assert!(app.world().get_entity(old_id).is_err());
+        assert!(app.world().get_entity(player).is_ok());
+        assert_eq!(app.world().resource::<Scoreboard>().score, 7);
+        let world = app.world_mut();
+        let mut query = world.query::<&Snake>();
+        let bot = query
+            .iter(world)
+            .find(|s| s.bot == Some(0))
+            .expect("respawn");
+        assert_eq!(bot.width, BOT_WIDTH);
+        assert_eq!(bot.elements[0].length, BOT_LENGTH);
+        assert_eq!(bot.change_length, 0.0);
+    }
+
+    #[test]
+    fn one_apple_between_two_heads_is_only_consumed_once() {
+        let mut app = collision_app();
+        let a = app
+            .world_mut()
+            .spawn(test_snake(None, Vec2::new(-0.10, 0.0), 0.0))
+            .id();
+        let b = app
+            .world_mut()
+            .spawn(test_snake(Some(0), Vec2::new(0.10, 0.0), PI))
+            .id();
+        app.world_mut().spawn((
+            Food {
+                radius: 0.09,
+                growth: 0.65,
+            },
+            Transform::default(),
+        ));
+        app.update();
+        let combined = app.world().get::<Snake>(a).unwrap().change_length
+            + app.world().get::<Snake>(b).unwrap().change_length;
+        assert_eq!(combined, 0.65);
     }
 }

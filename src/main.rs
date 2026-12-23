@@ -15,6 +15,7 @@ fn main() {
         primary_window: Some(Window {
             resolution: WindowResolution::default().with_scale_factor_override(1.),
             canvas: Some("#bevy_snake".to_string()),
+            fit_canvas_to_parent: true,
             ..default()
         }),
         ..default()
@@ -24,7 +25,7 @@ fn main() {
     app.add_plugins((InGamePlugin, PausePlugin, GameOverPlugin))
         .init_resource::<Scoreboard>()
         .add_systems(Startup, (setup, adjust_window_size))
-        .add_systems(PreUpdate, handle_touch_input)
+        .add_systems(Update, handle_touch_start)
         .add_systems(PostUpdate, update_scoreboard_text)
         .add_systems(Update, handle_core_input)
         .init_state::<GameState>();
@@ -42,17 +43,14 @@ fn adjust_window_size(
     info!("Resolved max display size: {}", max_window_size);
 }
 
-fn handle_touch_input(
-    window: Single<&Window, With<PrimaryWindow>>,
+// Phones do not have a Space key: a tap starts or resumes a round.
+// Steering reads the actual touch positions in the fixed game update.
+fn handle_touch_start(
     touches: Res<Touches>,
-    mut inputs: ResMut<ButtonInput<KeyCode>>,
+    state: Res<State<GameState>>,
+    mut next_state: ResMut<NextState<GameState>>,
 ) {
-    let touch_x_threshold = window.width() / 2.;
-    if let Some(touch) = touches.iter().next() {
-        if touch.position().x > touch_x_threshold {
-            inputs.press(KeyCode::ArrowRight);
-        } else {
-            inputs.press(KeyCode::ArrowLeft);
-        }
+    if *state.get() != GameState::InGame && touches.iter_just_pressed().next().is_some() {
+        next_state.set(GameState::InGame);
     }
 }
