@@ -3,32 +3,14 @@ use rand::Rng;
 
 pub(crate) const GLOBE_RADIUS: f32 = 2.2;
 
-// A connected grassy world with several irregular lakes and seas.
-// Terrain and collision use exactly the same spherical shoreline function.
-const LAKES: [(Vec3, f32); 6] = [
-    (Vec3::new(-0.74, 0.51, 0.45), 0.46),
-    (Vec3::new(0.69, -0.61, 0.40), 0.49),
-    (Vec3::new(0.42, 0.78, -0.50), 0.56),
-    (Vec3::new(-0.50, -0.71, -0.49), 0.53),
-    (Vec3::new(0.14, 0.04, -0.99), 0.37),
-    (Vec3::new(0.88, 0.45, -0.10), 0.28),
-];
+// A single fixed sun defines the day/night terminator. The world
+// itself is all grass and contains no blocked terrain.
+pub(crate) const SUN_DIRECTION: Vec3 = Vec3::new(-0.88, 0.42, 0.20);
+pub(crate) const SUN_DISTANCE: f32 = 3.45;
+pub(crate) const SUN_RADIUS: f32 = 0.27;
 
-/// Signed surface distance to the nearest shoreline. Negative is water.
-pub(super) fn shoreline(normal: Vec3) -> f32 {
-    let n = normal.normalize_or_zero();
-    let ripple = (n.x * 17.0 + n.z * 11.0).sin() * (n.y * 19.0 - n.z * 13.0).cos() * 0.022
-        + (n.z * 28.0 + n.x * 20.0).sin() * 0.010;
-    LAKES
-        .iter()
-        .map(|(center, radius)| {
-            (n.dot(center.normalize()).clamp(-1.0, 1.0).acos() - radius + ripple) * GLOBE_RADIUS
-        })
-        .fold(f32::INFINITY, f32::min)
-}
-
-pub(super) fn on_land(normal: Vec3, radius: f32) -> bool {
-    shoreline(normal) > radius
+pub(crate) fn sun_direction() -> Vec3 {
+    SUN_DIRECTION.normalize()
 }
 
 /// Great-circle distance in game world units.
@@ -78,30 +60,19 @@ pub(super) fn advance(normal: Vec3, forward: Vec3, curvature: f32, arc: f32) -> 
 }
 
 pub(super) fn color(normal: Vec3) -> [f32; 4] {
-    let coast = shoreline(normal);
+    // Layer low-frequency meadow patches and fine grass-color variation.
+    // The texture is on the sphere itself; nothing sticks out at the limb.
+    let patches = (normal.x * 5.0 + normal.y * 3.0).sin() * (normal.z * 6.0 - normal.y * 4.0).cos();
     let noise =
         (normal.x * 29.0 + normal.y * 16.0).sin() * (normal.z * 37.0 - normal.y * 24.0).cos();
     let detail = (normal.x * 93.0 + normal.z * 78.0).sin() * (normal.y * 103.0).cos();
-    if coast < 0.0 {
-        let shallow = (1.0 + coast * 6.0).clamp(0.0, 1.0);
-        let waves = (normal.x * 64.0 + normal.z * 31.0).sin() * 0.008;
-        [
-            0.018 + shallow * 0.027,
-            0.13 + shallow * 0.18 + waves,
-            0.30 + shallow * 0.14,
-            1.0,
-        ]
-    } else if coast < 0.048 {
-        [0.53 + noise * 0.035, 0.39 + noise * 0.025, 0.18, 1.0]
-    } else {
-        let variation = noise * 0.031 + detail * 0.013;
-        [
-            0.095 + variation,
-            0.25 + variation * 1.8,
-            0.034 + variation * 0.35,
-            1.0,
-        ]
-    }
+    let variation = patches * 0.023 + noise * 0.020 + detail * 0.009;
+    [
+        0.085 + variation,
+        0.24 + variation * 1.65,
+        0.030 + variation * 0.30,
+        1.0,
+    ]
 }
 
 #[cfg(test)]
@@ -128,13 +99,11 @@ mod tests {
     }
 
     #[test]
-    fn water_and_initial_path_use_the_same_geometry() {
-        assert!(!on_land(LAKES[0].0.normalize(), 0.05));
-        for step in -20..=24 {
-            let (n, _) = advance(Vec3::Z, Vec3::X, 0.0, step as f32 * 0.05);
-            assert!(on_land(n, 0.06), "blocked at step {step}");
-        }
-        assert!(on_land(Vec3::Y, 0.05));
-        assert!(on_land(-Vec3::Y, 0.05));
+    fn sun_direction_lights_opposite_hemispheres_differently() {
+        let sun = sun_direction();
+        assert!((sun.length() - 1.0).abs() < 0.00001);
+        assert!(sun.dot(sun) > 0.99);
+        assert!((-sun).dot(sun) < -0.99);
+        assert!(tangent(sun).dot(sun).abs() < 0.00001);
     }
 }

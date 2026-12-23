@@ -3,7 +3,7 @@ use rand::Rng;
 
 use super::{
     collision::Body,
-    planet::{distance, on_land, orientation, random_normal, tangent, GLOBE_RADIUS},
+    planet::{distance, orientation, random_normal, tangent, GLOBE_RADIUS},
     Snake,
 };
 
@@ -123,8 +123,7 @@ pub(super) fn spawn_food(
     for _ in 0..32 {
         let pos = random_normal(&mut rng);
         let radius = rng.gen_range(0.075..0.105);
-        if !on_land(pos, radius)
-            || bodies.iter().any(|b| b.hits(pos, radius + 0.12, false))
+        if bodies.iter().any(|b| b.hits(pos, radius + 0.12, false))
             || food
                 .iter()
                 .any(|f| distance(f.translation.normalize(), pos) < 0.32)

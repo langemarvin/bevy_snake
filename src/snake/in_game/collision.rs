@@ -5,7 +5,7 @@ use crate::snake::Scoreboard;
 use super::{
     death::DyingSnake,
     food::Food,
-    planet::{direction_to, distance, on_land, GLOBE_RADIUS},
+    planet::{direction_to, distance, GLOBE_RADIUS},
     Snake,
 };
 
@@ -112,11 +112,11 @@ pub fn check_collisions(
     let dead: Vec<_> = bodies
         .iter()
         .filter(|body| {
-            !on_land(body.head, body.radius)
-                // Water and other snakes are lethal; crossing one's own trail is safe.
-                || bodies
-                    .iter()
-                    .any(|other| other.entity != body.entity && other.hits(body.head, body.radius, false))
+            // There is no blocked terrain or outer border. Only other snakes
+            // are lethal; crossing one's own trail is safe.
+            bodies.iter().any(|other| {
+                other.entity != body.entity && other.hits(body.head, body.radius, false)
+            })
         })
         .map(|body| body.entity)
         .collect();

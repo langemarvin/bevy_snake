@@ -8,7 +8,7 @@ use bevy::{
 
 use super::{
     death::DyingSnake,
-    planet::{color, on_land, orientation, tangent, GLOBE_RADIUS},
+    planet::{color, orientation, sun_direction, tangent, GLOBE_RADIUS, SUN_DISTANCE, SUN_RADIUS},
     Snake, SnakeElement,
 };
 
@@ -20,8 +20,7 @@ pub fn spawn_planet(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Smooth, closed spherical terrain. Every vertex takes its color from
-    // the same shoreline function used by food, AI and collision detection.
+    // Smooth closed grassy terrain with color baked into the sphere.
     let surface = meshes.add(planet_mesh());
     let terrain = materials.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -34,8 +33,8 @@ pub fn spawn_planet(
         Transform::default(),
     ));
 
-    // Small grass tufts are combined into one mesh to avoid thousands of
-    // draw calls. They are decorative and never impede snakes.
+    // Fine, flat detail marks sit on the curvature rather than creating
+    // sharp blades jutting out at the horizon.
     let grass = meshes.add(grass_mesh());
     let blades = materials.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -50,7 +49,42 @@ pub fn spawn_planet(
         Transform::default(),
         bevy::light::NotShadowCaster,
     ));
+    let sphere = meshes.add(Sphere::new(1.0));
+    let sun = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.80, 0.28),
+        unlit: true,
+        ..default()
+    });
+    let halo = materials.add(StandardMaterial {
+        base_color: Color::srgba(1.0, 0.55, 0.10, 0.12),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    commands
+        .spawn((
+            Sun,
+            Transform::from_translation(sun_direction() * SUN_DISTANCE),
+            Visibility::default(),
+        ))
+        .with_children(|star| {
+            star.spawn((
+                Mesh3d(sphere.clone()),
+                MeshMaterial3d(sun),
+                Transform::from_scale(Vec3::splat(SUN_RADIUS)),
+                bevy::light::NotShadowCaster,
+            ));
+            star.spawn((
+                Mesh3d(sphere),
+                MeshMaterial3d(halo),
+                Transform::from_scale(Vec3::splat(SUN_RADIUS * 1.4)),
+                bevy::light::NotShadowCaster,
+            ));
+        });
 }
+
+#[derive(Component)]
+pub(super) struct Sun;
 
 fn planet_mesh() -> Mesh {
     const LAT: usize = 96;
@@ -89,28 +123,30 @@ fn grass_mesh() -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
-    // Fibonacci sampling distributes the tufts evenly across both poles.
-    for i in 0..2200 {
-        let y = 1.0 - 2.0 * (i as f32 + 0.5) / 2200.0;
+    // Fibonacci sampling across the sphere, with tiny curved color marks.
+    // Each vertex is projected back to the spherical shell: the silhouette
+    // stays smooth even at grazing viewing angles.
+    for i in 0..3800 {
+        let y = 1.0 - 2.0 * (i as f32 + 0.5) / 3800.0;
         let phi = i as f32 * 2.399963;
         let r = (1.0 - y * y).sqrt();
         let n = Vec3::new(r * phi.cos(), y, r * phi.sin());
-        if !on_land(n, 0.065) {
-            continue;
-        }
-        let base = n * (GLOBE_RADIUS + 0.004);
         let x = tangent(n);
         let y = n.cross(x);
-        let shade = (i as f32 * 1.95).sin() * 0.025;
-        for side in [x, y] {
-            for p in [
-                base - side * 0.019,
-                base + side * 0.019,
-                base + n * (0.025 + shade.abs() * 0.5) + side * 0.012,
+        let angle = (i as f32 * 1.618034).rem_euclid(TAU);
+        let along = x * angle.cos() + y * angle.sin();
+        let across = n.cross(along);
+        let shade = (i as f32 * 1.95).sin() * 0.013;
+        for side in [-1.0_f32, 1.0] {
+            for offset in [
+                across * (side * 0.009 - 0.004) - along * 0.015,
+                across * (side * 0.009 + 0.004) - along * 0.015,
+                along * 0.026 + across * (side * 0.014),
             ] {
-                positions.push(p.to_array());
-                normals.push(n.to_array());
-                colors.push([0.06 + shade, 0.31 + shade, 0.021, 1.0]);
+                let v = (n * GLOBE_RADIUS + offset).normalize();
+                positions.push((v * (GLOBE_RADIUS + 0.0025)).to_array());
+                normals.push(v.to_array());
+                colors.push([0.065 + shade, 0.19 + shade * 1.5, 0.023, 1.0]);
             }
         }
     }
@@ -120,13 +156,14 @@ fn grass_mesh() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
-/// Follow the player's surface normal, transporting camera up around the
-/// sphere instead of switching reference axes abruptly at the poles.
+/// Close overhead camera tracks both head position and heading, like the
+/// original Snake camera, but in the player's moving tangent frame.
 pub(super) fn follow_player(
     snakes: Query<&Snake>,
     dying: Query<&DyingSnake>,
+    time: Res<Time<Virtual>>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
-    mut light: Single<&mut Transform, (With<DirectionalLight>, Without<Camera3d>)>,
+    mut sun: Single<&mut Visibility, With<Sun>>,
 ) {
     let player = snakes.iter().find(|s| s.bot.is_none()).or_else(|| {
         dying
@@ -137,8 +174,18 @@ pub(super) fn follow_player(
     let Some(last) = player.and_then(|s| s.elements.last()) else {
         return;
     };
-    let (normal, _) = last.pos(last.length);
+    let (head, heading) = last.pos(last.length);
     let old_normal = camera.translation.normalize();
+    let dt = time.delta_secs().min(0.25);
+    // Snap only after a far-away round restart, otherwise track smoothly.
+    let snap = old_normal.dot(head) < 0.5;
+    let position_blend = if snap { 1.0 } else { 1.0 - (-dt * 14.0).exp() };
+    let normal = old_normal.lerp(head, position_blend).normalize_or_zero();
+    let normal = if normal.length_squared() > 0.5 {
+        normal
+    } else {
+        head
+    };
     let previous_up = camera.rotation * Vec3::Y;
     let transported = Quat::from_rotation_arc(old_normal, normal) * previous_up;
     let up = (transported - normal * transported.dot(normal)).normalize_or_zero();
@@ -147,12 +194,24 @@ pub(super) fn follow_player(
     } else {
         tangent(normal)
     };
-    **camera = Transform::from_translation(normal * 9.0).looking_at(Vec3::ZERO, up);
-    // Keep the playable hemisphere well lit rather than hiding half of it
-    // behind a simulated night. The offset gives the globe visible depth.
-    let right = up.cross(normal);
-    **light = Transform::from_translation(normal * 7.0 + up * 4.0 - right * 3.0)
-        .looking_at(Vec3::ZERO, up);
+    // Parallel transport the head's heading to the smoothed camera
+    // normal, then turn the screen up axis toward that heading.
+    let desired = Quat::from_rotation_arc(head, normal) * heading;
+    let desired = (desired - normal * desired.dot(normal)).normalize_or_zero();
+    let angle = normal.dot(up.cross(desired)).atan2(up.dot(desired));
+    let turn_blend = if snap { 1.0 } else { 1.0 - (-dt * 5.0).exp() };
+    let up = Quat::from_axis_angle(normal, angle * turn_blend) * up;
+    **camera = Transform::from_translation(normal * 6.0).looking_at(normal * GLOBE_RADIUS, up);
+    // The sun remains at a fixed world position and the directional light
+    // remains fixed. Avoid a foreground sun covering the playable surface
+    // when viewing from exactly the sun's direction.
+    let alignment = normal.dot(sun_direction());
+    let projected = SUN_DISTANCE * (1.0 - alignment * alignment).max(0.0).sqrt();
+    **sun = if alignment > 0.0 && projected < GLOBE_RADIUS + SUN_RADIUS * 1.4 {
+        Visibility::Hidden
+    } else {
+        Visibility::Visible
+    };
 }
 
 pub fn update_meshes(

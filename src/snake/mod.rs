@@ -43,21 +43,21 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         Camera2d,
         IsDefaultUiCamera,
     ));
-    // Fit the entire globe into the limiting viewport dimension. During
-    // gameplay the camera follows the player's surface normal.
+    // Close overhead view; the camera follows the head and gradually
+    // rotates with the snake's heading during gameplay.
     commands.insert_resource(ClearColor(Color::srgb(0.018, 0.028, 0.060)));
     commands.insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.79, 0.88, 1.0),
-        brightness: 210.0,
+        brightness: 8.0,
         ..default()
     });
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 0.0, 9.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(0.0, 0.0, 6.0).looking_at(Vec3::ZERO, Vec3::X),
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::AutoMin {
-                min_width: in_game::planet::GLOBE_RADIUS * 2.0 + 0.45,
-                min_height: in_game::planet::GLOBE_RADIUS * 2.0 + 0.45,
+                min_width: 3.45,
+                min_height: 3.45,
             },
             ..OrthographicProjection::default_3d()
         }),
@@ -68,7 +68,8 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_xyz(-3.0, 4.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_translation(in_game::planet::sun_direction() * 8.0)
+            .looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // Scoreboard
     let font = TextFont {

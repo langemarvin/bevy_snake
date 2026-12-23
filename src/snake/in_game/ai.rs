@@ -2,11 +2,11 @@ use bevy::prelude::*;
 
 use super::{
     collision::Body,
-    planet::{direction_to, distance, on_land},
+    planet::{direction_to, distance},
     SnakeElement,
 };
 
-/// Evaluate actual curves over the globe, avoiding water and other snakes.
+/// Evaluate actual curves over the globe, avoiding other snakes.
 pub(super) fn choose_curvature(body: &Body, bodies: &[Body], food: &[Vec3]) -> f32 {
     let target = food
         .iter()
@@ -38,10 +38,9 @@ pub(super) fn choose_curvature(body: &Body, bodies: &[Body], food: &[Vec3]) -> f
                 endpoint = n;
                 direction = dir;
                 closest = closest.min(distance(endpoint, target));
-                let blocked = !on_land(endpoint, body.radius + 0.08)
-                    || bodies.iter().any(|other| {
-                        other.hits(endpoint, body.radius + 0.04, other.entity == body.entity)
-                    });
+                let blocked = bodies.iter().any(|other| {
+                    other.hits(endpoint, body.radius + 0.04, other.entity == body.entity)
+                });
                 if blocked {
                     clearance_score -= 50.0 + (12 - step) as f32 * 12.0;
                     break;

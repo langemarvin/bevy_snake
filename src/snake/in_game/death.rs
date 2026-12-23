@@ -4,7 +4,7 @@ use crate::snake::GameState;
 
 use super::{
     food::{spawn_apple, Food, FoodAssets, PendingFood, MAX_TOTAL_FOOD},
-    planet::{distance, on_land, orientation, tangent, GLOBE_RADIUS},
+    planet::{distance, orientation, tangent, GLOBE_RADIUS},
     render::update_snake_visual,
     Snake,
 };
@@ -60,10 +60,9 @@ pub(super) fn animate_deaths(
                 if occupied.len() >= MAX_TOTAL_FOOD {
                     break;
                 }
-                if !on_land(pos, DROP_RADIUS + 0.02)
-                    || occupied
-                        .iter()
-                        .any(|existing| distance(*existing, pos) < 0.17)
+                if occupied
+                    .iter()
+                    .any(|existing| distance(*existing, pos) < 0.17)
                 {
                     continue;
                 }

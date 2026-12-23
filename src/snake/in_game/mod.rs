@@ -20,7 +20,7 @@ use movement::move_snakes;
 use render::update_meshes;
 
 use self::collision::Body;
-use planet::{advance, distance, on_land, random_normal, tangent};
+use planet::{advance, distance, random_normal, tangent};
 use rand::Rng;
 
 use super::{GameState, Scoreboard};
@@ -146,10 +146,9 @@ fn spawn_bots(
         // new head itself is safe, its tail must not cross an approaching snake.
         let safe = (-5..=6).all(|step| {
             let (at, _) = advance(head, direction, 0.0, step as f32 * 0.15);
-            on_land(at, 0.25)
-                && bodies
-                    .iter()
-                    .all(|body| !body.hits(at, 0.28, false) && !body.spawn_danger(at, BOT_WIDTH))
+            bodies
+                .iter()
+                .all(|body| !body.hits(at, 0.28, false) && !body.spawn_danger(at, BOT_WIDTH))
                 && food
                     .iter()
                     .all(|f| distance(f.translation.normalize(), at) > 0.20)
@@ -372,17 +371,8 @@ mod tests {
             .world_mut()
             .spawn(test_snake(None, Vec3::Z, Vec3::X))
             .id();
-        let (head, dir) = (0..100)
-            .map(|i| {
-                advance(
-                    Vec3::Z,
-                    Vec3::new(-0.74, 0.51, 0.0).normalize(),
-                    0.0,
-                    i as f32 * 0.03,
-                )
-            })
-            .find(|(n, _)| !on_land(*n, 0.10))
-            .expect("first shoreline");
+        let (head, _) = advance(Vec3::Z, Vec3::X, 0.0, -0.5);
+        let dir = tangent(head);
         let mut old = test_snake(Some(0), head, dir);
         old.width = 0.10;
         old.change_length = 1.0;
