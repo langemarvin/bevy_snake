@@ -54,6 +54,19 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         Transform::from_translation(in_game::planet::sun_direction() * 8.0)
             .looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    // A weak cool directional moonlight illuminates the opposite hemisphere.
+    // No camera-relative light or extra point lights: the moon stays fixed
+    // in the world and the sun remains the sole strong light source.
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(0.68, 0.80, 1.0),
+            illuminance: 520.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_translation(-in_game::planet::sun_direction() * 8.0)
+            .looking_at(Vec3::ZERO, Vec3::Y),
+    ));
     // Scoreboard
     let font = TextFont {
         font: asset_server.load::<Font>("fonts/FiraSans-Bold.ttf").into(),

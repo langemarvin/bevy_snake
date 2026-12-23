@@ -1,7 +1,6 @@
 mod ai;
 mod collision;
 mod death;
-mod fireflies;
 mod food;
 mod movement;
 pub(super) mod planet;
@@ -33,14 +32,7 @@ impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
-        app.add_systems(
-            Startup,
-            (
-                render::spawn_planet,
-                setup_food_assets,
-                fireflies::spawn_fireflies,
-            ),
-        );
+        app.add_systems(Startup, (render::spawn_planet, setup_food_assets));
         app.add_systems(
             FixedUpdate,
             (move_snakes, check_collisions, spawn_bots, spawn_food)
@@ -57,10 +49,6 @@ impl Plugin for InGamePlugin {
             )
                 .chain()
                 .run_if(in_state(GameState::InGame)),
-        );
-        app.add_systems(
-            Update,
-            fireflies::animate_fireflies.run_if(in_state(GameState::InGame)),
         );
         app.insert_resource(Time::<Fixed>::from_hz(60.0));
     }
@@ -132,7 +120,7 @@ fn try_setup(
 // the planet: this is material emission, not a second light source.
 fn object_glow(color: Color) -> LinearRgba {
     let c = color.to_linear();
-    LinearRgba::new(c.red * 0.10, c.green * 0.10, c.blue * 0.10, 1.0)
+    LinearRgba::new(c.red * 0.035, c.green * 0.035, c.blue * 0.035, 1.0)
 }
 
 const BOT_COUNT: usize = 3;

@@ -135,18 +135,18 @@ fn grass_mesh() -> Mesh {
         let center = random_normal(&mut rng);
         let x = tangent(center);
         let y = center.cross(x);
-        let spread = rng.gen_range(0.025..0.10);
-        let blades = rng.gen_range(4..10);
-        let shade = rng.gen_range(-0.013..0.015);
+        let spread = rng.gen_range(0.035..0.12);
+        let blades = rng.gen_range(5..12);
+        let shade = rng.gen_range(-0.014..0.022);
         for _ in 0..blades {
             let angle = rng.gen_range(0.0..TAU);
             let d = rng.gen_range(0.0..spread);
             let n = (center * GLOBE_RADIUS + (x * angle.cos() + y * angle.sin()) * d).normalize();
             let along = Quat::from_axis_angle(n, rng.gen_range(0.0..TAU)) * tangent(n);
             let across = n.cross(along);
-            let width = rng.gen_range(0.003..0.006);
-            let length = rng.gen_range(0.018..0.044);
-            let height = rng.gen_range(0.004..0.014);
+            let width = rng.gen_range(0.0055..0.010);
+            let length = rng.gen_range(0.033..0.066);
+            let height = rng.gen_range(0.010..0.022);
             for (offset, elevation, tip) in [
                 (-across * width - along * length * 0.3, 0.0025, false),
                 (along * length, height, true),
@@ -155,11 +155,11 @@ fn grass_mesh() -> Mesh {
                 let v = (n * GLOBE_RADIUS + offset).normalize();
                 positions.push((v * (GLOBE_RADIUS + elevation)).to_array());
                 normals.push(v.to_array());
-                let bright = if tip { 0.014 } else { 0.0 };
+                let bright = if tip { 0.034 } else { 0.0 };
                 colors.push([
-                    0.065 + shade + bright,
-                    0.19 + shade * 1.6 + bright * 2.0,
-                    0.023,
+                    0.041 + shade + bright,
+                    0.135 + shade * 1.6 + bright * 2.8,
+                    0.017 + bright * 0.3,
                     1.0,
                 ]);
             }
