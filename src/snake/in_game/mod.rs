@@ -154,10 +154,14 @@ fn spawn_bots(
         let direction = rng.gen_range(-PI..PI);
         let forward = Vec2::new(direction.cos(), direction.sin());
         // Check the entire new body and a short runway ahead before respawning.
+        // Also exclude the projected path of *each* live head. Even if the
+        // new head itself is safe, its tail must not cross an approaching snake.
         let safe = (-5..=6).all(|step| {
             let at = head + forward * (step as f32 * 0.15);
             inside_arena(at, 0.25)
-                && bodies.iter().all(|body| !body.hits(at, 0.28, false))
+                && bodies
+                    .iter()
+                    .all(|body| !body.hits(at, 0.28, false) && !body.spawn_danger(at, BOT_WIDTH))
                 && food
                     .iter()
                     .all(|f| f.translation.truncate().distance(at) > 0.20)

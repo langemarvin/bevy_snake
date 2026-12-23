@@ -17,6 +17,7 @@ pub(super) struct Body {
     pub head: Vec2,
     pub direction: f32,
     pub radius: f32,
+    max_speed: f32,
     segments: Vec<(Vec2, Vec2, f32)>,
 }
 
@@ -42,8 +43,24 @@ impl Body {
             head: Vec2::new(x, y),
             direction,
             radius: snake.width,
+            max_speed: snake.speed * if snake.bot.is_none() { 2.0 } else { 1.0 },
             segments,
         }
+    }
+
+    /// Spawn exclusion includes a close ring in every direction and an
+    /// expanding forward corridor. The latter accounts for reaction time
+    /// at maximum speed, including the player's boost, not just current
+    /// body geometry.
+    pub fn spawn_danger(&self, point: Vec2, spawn_radius: f32) -> bool {
+        head_spawn_danger(
+            self.head,
+            self.direction,
+            self.radius,
+            self.max_speed,
+            point,
+            spawn_radius,
+        )
     }
 
     pub fn hits(&self, point: Vec2, radius: f32, own_body: bool) -> bool {
@@ -55,6 +72,31 @@ impl Body {
                 && segment_distance_squared(point, a, b) < clearance * clearance
         })
     }
+}
+
+fn head_spawn_danger(
+    head: Vec2,
+    direction: f32,
+    head_radius: f32,
+    max_speed: f32,
+    point: Vec2,
+    spawn_radius: f32,
+) -> bool {
+    let offset = point - head;
+    let combined_radius = head_radius + spawn_radius;
+    // Protect immediate turns in either direction.
+    let near = combined_radius + 0.65;
+    if offset.length_squared() < near * near {
+        return true;
+    }
+    let forward = Vec2::new(direction.cos(), direction.sin());
+    let along = offset.dot(forward);
+    let sideways = offset.dot(Vec2::new(-forward.y, forward.x)).abs();
+    // About 0.75 s to react; widen the corridor for steering instead of
+    // assuming the head continues on a perfectly straight line.
+    along >= 0.0
+        && along < max_speed * 0.75 + combined_radius
+        && sideways < 0.30 + combined_radius + along * 0.45
 }
 
 fn segment_distance_squared(point: Vec2, a: Vec2, b: Vec2) -> f32 {
@@ -128,6 +170,24 @@ pub fn check_collisions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spawn_excludes_nearby_heads_and_their_forward_path() {
+        let danger = |point| head_spawn_danger(Vec2::ZERO, 0.0, 0.05, 3.0, point, 0.05);
+        assert!(danger(Vec2::new(0.0, 0.6))); // near a turning head
+        assert!(danger(Vec2::new(2.0, 0.0))); // boosted player approaching
+        assert!(danger(Vec2::new(1.5, 0.6))); // likely turn
+        assert!(!danger(Vec2::new(-1.5, 0.0))); // behind the head
+        assert!(!danger(Vec2::new(0.0, 2.0))); // well off its path
+        assert!(head_spawn_danger(
+            Vec2::ZERO,
+            std::f32::consts::FRAC_PI_2,
+            0.05,
+            1.25,
+            Vec2::new(0.0, 0.9),
+            0.05
+        ));
+    }
 
     #[test]
     fn wall_uses_visible_inner_edge() {

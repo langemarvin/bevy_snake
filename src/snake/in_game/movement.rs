@@ -7,6 +7,10 @@ use bevy::{
 
 use super::{ai::choose_curvature, collision::Body, food::Food, Snake, SnakeElement};
 
+// Curvature is inverse turn radius in world units. The player can now
+// turn 2.5 times as sharply without changing forward speed.
+const PLAYER_TURN_CURVATURE: f32 = 2.5;
+
 pub fn move_snakes(
     inputs: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Fixed>>,
@@ -22,16 +26,16 @@ pub fn move_snakes(
         1.
     };
     if inputs.any_pressed([KeyCode::KeyA, KeyCode::ArrowLeft]) {
-        curvature -= 1.;
+        curvature -= PLAYER_TURN_CURVATURE;
     }
     if inputs.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
-        curvature += 1.;
+        curvature += PLAYER_TURN_CURVATURE;
     }
     if let Some(touch) = touches.iter().next() {
         curvature = if touch.position().x < window.width() * 0.5 {
-            -1.0
+            -PLAYER_TURN_CURVATURE
         } else {
-            1.0
+            PLAYER_TURN_CURVATURE
         };
     }
     // A tenth of a second between decisions is responsive but avoids
