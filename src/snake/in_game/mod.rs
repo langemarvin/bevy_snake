@@ -3,9 +3,8 @@ mod collision;
 mod death;
 mod food;
 mod movement;
+pub(super) mod planet;
 mod render;
-
-use std::f32::consts::PI;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -20,7 +19,8 @@ use food::{animate_pending_food, setup_food_assets, spawn_food, Food, PendingFoo
 use movement::move_snakes;
 use render::update_meshes;
 
-use self::collision::{inside_arena, Body};
+use self::collision::Body;
+use planet::{advance, distance, on_land, random_normal, tangent};
 use rand::Rng;
 
 use super::{GameState, Scoreboard};
@@ -32,7 +32,7 @@ impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
-        app.add_systems(Startup, (render::spawn_arena, setup_food_assets));
+        app.add_systems(Startup, (render::spawn_planet, setup_food_assets));
         app.add_systems(
             FixedUpdate,
             (move_snakes, check_collisions, spawn_bots, spawn_food)
@@ -41,7 +41,12 @@ impl Plugin for InGamePlugin {
         );
         app.add_systems(
             Update,
-            (update_meshes, animate_deaths, animate_pending_food)
+            (
+                update_meshes,
+                animate_deaths,
+                animate_pending_food,
+                render::follow_player,
+            )
                 .chain()
                 .run_if(in_state(GameState::InGame)),
         );
@@ -68,42 +73,15 @@ pub struct Snake {
 #[derive(Debug, Clone)]
 struct SnakeElement {
     pub length: f32,
-    pub x: f32,
-    pub y: f32,
+    pub normal: Vec3,
     pub curvature: f32,
-    pub direction: f32,
+    pub direction: Vec3,
 }
 
 impl SnakeElement {
     #[inline]
-    fn pos(&self, pos: f32) -> (f32, f32, f32) {
-        if self.curvature == 0. {
-            (
-                self.x + pos * self.direction.cos(),
-                self.y + pos * self.direction.sin(),
-                self.direction,
-            )
-        } else {
-            let r = 1f32 / self.curvature.abs();
-            let a = (pos / (2. * PI * r)) * 2. * PI;
-            if self.curvature > 0. {
-                let x1 = self.x + r * (self.direction - PI * 0.5).cos();
-                let y1 = self.y + r * (self.direction - PI * 0.5).sin();
-                (
-                    x1 + r * (self.direction + PI * 0.5 - a).cos(),
-                    y1 + r * (self.direction + PI * 0.5 - a).sin(),
-                    self.direction - a,
-                )
-            } else {
-                let x1 = self.x + r * (self.direction + PI * 0.5).cos();
-                let y1 = self.y + r * (self.direction + PI * 0.5).sin();
-                (
-                    x1 + r * (self.direction - PI * 0.5 + a).cos(),
-                    y1 + r * (self.direction - PI * 0.5 + a).sin(),
-                    self.direction + a,
-                )
-            }
-        }
+    fn pos(&self, pos: f32) -> (Vec3, Vec3) {
+        advance(self.normal, self.direction, self.curvature, pos)
     }
 }
 
@@ -133,8 +111,8 @@ fn try_setup(
         &mut meshes,
         &mut materials,
         None,
-        Vec2::new(-1.0, 0.0),
-        PI,
+        Vec3::Z,
+        Vec3::X,
     );
 }
 
@@ -160,21 +138,21 @@ fn spawn_bots(
     let bodies: Vec<_> = snakes.iter().map(|(e, s)| Body::new(e, s)).collect();
     let mut rng = rand::thread_rng();
     for _ in 0..64 {
-        let head = Vec2::new(rng.gen_range(-3.1..3.1), rng.gen_range(-2.6..2.6));
-        let direction = rng.gen_range(-PI..PI);
-        let forward = Vec2::new(direction.cos(), direction.sin());
+        let head = random_normal(&mut rng);
+        let angle = rng.gen_range(0.0..std::f32::consts::TAU);
+        let direction = Quat::from_axis_angle(head, angle) * tangent(head);
         // Check the entire new body and a short runway ahead before respawning.
         // Also exclude the projected path of *each* live head. Even if the
         // new head itself is safe, its tail must not cross an approaching snake.
         let safe = (-5..=6).all(|step| {
-            let at = head + forward * (step as f32 * 0.15);
-            inside_arena(at, 0.25)
+            let (at, _) = advance(head, direction, 0.0, step as f32 * 0.15);
+            on_land(at, 0.25)
                 && bodies
                     .iter()
                     .all(|body| !body.hits(at, 0.28, false) && !body.spawn_danger(at, BOT_WIDTH))
                 && food
                     .iter()
-                    .all(|f| f.translation.truncate().distance(at) > 0.20)
+                    .all(|f| distance(f.translation.normalize(), at) > 0.20)
         });
         if safe {
             spawn_snake(
@@ -188,7 +166,7 @@ fn spawn_bots(
             return;
         }
     }
-    // A crowded arena may have no safe position; retry on the next tick.
+    // A crowded planet may have no safe position; retry on the next tick.
 }
 
 fn spawn_snake(
@@ -196,17 +174,17 @@ fn spawn_snake(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     bot: Option<usize>,
-    head: Vec2,
-    direction: f32,
+    head: Vec3,
+    direction: Vec3,
 ) {
     let (body_color, head_color) = match bot {
-        None => (Color::srgb(0.09, 0.72, 0.44), Color::srgb(0.33, 0.92, 0.55)),
+        None => (Color::srgb(0.07, 0.79, 0.63), Color::srgb(0.42, 1.0, 0.73)),
         Some(0) => (Color::srgb(0.13, 0.40, 0.92), Color::srgb(0.30, 0.68, 1.0)),
         Some(1) => (Color::srgb(0.77, 0.25, 0.82), Color::srgb(0.98, 0.52, 1.0)),
         Some(_) => (Color::srgb(0.93, 0.48, 0.12), Color::srgb(1.0, 0.78, 0.26)),
     };
     let length = if bot.is_some() { BOT_LENGTH } else { 1.0 };
-    let tail = head - Vec2::new(direction.cos(), direction.sin()) * length;
+    let (tail, tail_direction) = advance(head, direction, 0.0, -length);
     let snake_mesh = meshes.add(Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::all(),
@@ -263,10 +241,9 @@ fn spawn_snake(
             Snake {
                 elements: vec![SnakeElement {
                     length,
-                    x: tail.x,
-                    y: tail.y,
+                    normal: tail,
                     curvature: 0.0,
-                    direction,
+                    direction: tail_direction,
                 }],
                 bot,
                 bot_curvature: 0.0,
@@ -298,18 +275,17 @@ pub fn teardown(
 mod tests {
     use super::*;
 
-    fn test_snake(bot: Option<usize>, head: Vec2, direction: f32) -> Snake {
-        let tail = head - Vec2::new(direction.cos(), direction.sin()) * BOT_LENGTH;
+    fn test_snake(bot: Option<usize>, head: Vec3, direction: Vec3) -> Snake {
+        let (tail, tail_direction) = advance(head, direction, 0.0, -BOT_LENGTH);
         Snake {
             bot,
             bot_curvature: 0.0,
             bot_rethink: 0.0,
             elements: vec![SnakeElement {
                 length: BOT_LENGTH,
-                x: tail.x,
-                y: tail.y,
+                normal: tail,
                 curvature: 0.0,
-                direction,
+                direction: tail_direction,
             }],
             body_mesh: Handle::default(),
             head_visual: Entity::PLACEHOLDER,
@@ -333,7 +309,7 @@ mod tests {
         let mut app = collision_app();
         let bot = app
             .world_mut()
-            .spawn(test_snake(Some(0), Vec2::ZERO, 0.0))
+            .spawn(test_snake(Some(0), Vec3::Z, Vec3::X))
             .id();
         let apple = app
             .world_mut()
@@ -342,7 +318,7 @@ mod tests {
                     radius: 0.09,
                     growth: 0.65,
                 },
-                Transform::from_xyz(0.06, 0.0, 0.0),
+                Transform::from_translation(Vec3::Z * planet::GLOBE_RADIUS),
             ))
             .id();
         app.update();
@@ -356,14 +332,14 @@ mod tests {
         let mut app = collision_app();
         let player = app
             .world_mut()
-            .spawn(test_snake(None, Vec2::ZERO, 0.0))
+            .spawn(test_snake(None, Vec3::Z, Vec3::X))
             .id();
         app.world_mut().spawn((
             Food {
                 radius: 0.09,
                 growth: 0.65,
             },
-            Transform::from_xyz(0.06, 0.0, 0.0),
+            Transform::from_translation(Vec3::Z * planet::GLOBE_RADIUS),
         ));
         app.update();
         assert_eq!(app.world().resource::<Scoreboard>().score, 1);
@@ -394,9 +370,20 @@ mod tests {
             );
         let player = app
             .world_mut()
-            .spawn(test_snake(None, Vec2::ZERO, 0.0))
+            .spawn(test_snake(None, Vec3::Z, Vec3::X))
             .id();
-        let mut old = test_snake(Some(0), Vec2::new(4.0, 0.0), 0.0);
+        let (head, dir) = (0..100)
+            .map(|i| {
+                advance(
+                    Vec3::Z,
+                    Vec3::new(-0.74, 0.51, 0.0).normalize(),
+                    0.0,
+                    i as f32 * 0.03,
+                )
+            })
+            .find(|(n, _)| !on_land(*n, 0.10))
+            .expect("first shoreline");
+        let mut old = test_snake(Some(0), head, dir);
         old.width = 0.10;
         old.change_length = 1.0;
         let old_id = app.world_mut().spawn(old).id();
@@ -432,22 +419,46 @@ mod tests {
     }
 
     #[test]
+    fn crossing_own_trail_is_not_lethal() {
+        let mut app = collision_app();
+        let mut snake = test_snake(None, Vec3::Z, Vec3::X);
+        snake.elements = vec![SnakeElement {
+            normal: Vec3::Z,
+            direction: Vec3::X,
+            curvature: 0.0,
+            length: std::f32::consts::TAU * planet::GLOBE_RADIUS,
+        }];
+        let player = app.world_mut().spawn(snake).id();
+        app.update();
+        assert!(app.world().get::<Snake>(player).is_some());
+        assert!(app.world().get::<DyingSnake>(player).is_none());
+    }
+
+    #[test]
     fn one_apple_between_two_heads_is_only_consumed_once() {
         let mut app = collision_app();
         let a = app
             .world_mut()
-            .spawn(test_snake(None, Vec2::new(-0.10, 0.0), 0.0))
+            .spawn(test_snake(
+                None,
+                advance(Vec3::Z, Vec3::X, 0.0, -0.11).0,
+                advance(Vec3::Z, Vec3::X, 0.0, -0.11).1,
+            ))
             .id();
         let b = app
             .world_mut()
-            .spawn(test_snake(Some(0), Vec2::new(0.10, 0.0), PI))
+            .spawn(test_snake(
+                Some(0),
+                advance(Vec3::Z, -Vec3::X, 0.0, -0.11).0,
+                advance(Vec3::Z, -Vec3::X, 0.0, -0.11).1,
+            ))
             .id();
         app.world_mut().spawn((
             Food {
                 radius: 0.09,
                 growth: 0.65,
             },
-            Transform::default(),
+            Transform::from_translation(Vec3::Z * planet::GLOBE_RADIUS),
         ));
         app.update();
         let combined = app.world().get::<Snake>(a).unwrap().change_length

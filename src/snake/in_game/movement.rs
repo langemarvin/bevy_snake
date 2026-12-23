@@ -1,6 +1,6 @@
 use bevy::{
     input::ButtonInput,
-    prelude::{Entity, KeyCode, Query, Res, Single, Touches, Transform, Vec2, Window, With},
+    prelude::{Entity, KeyCode, Query, Res, Single, Touches, Transform, Vec3, Window, With},
     time::{Fixed, Time},
     window::PrimaryWindow,
 };
@@ -49,8 +49,8 @@ pub fn move_snakes(
     } else {
         Vec::new()
     };
-    let fruit: Vec<Vec2> = if rethink {
-        food.iter().map(|f| f.translation.truncate()).collect()
+    let fruit: Vec<Vec3> = if rethink {
+        food.iter().map(|f| f.translation.normalize()).collect()
     } else {
         Vec::new()
     };
@@ -75,11 +75,10 @@ pub fn move_snakes(
             if head.curvature == curvature {
                 head.length += movement;
             } else {
-                let (x, y, direction) = head.pos(head.length);
+                let (normal, direction) = head.pos(head.length);
                 snake.elements.push(SnakeElement {
                     length: movement,
-                    x,
-                    y,
+                    normal,
                     curvature,
                     direction,
                 })
@@ -96,10 +95,9 @@ pub fn move_snakes(
                 dead_elements += 1;
                 pos -= tale.length;
             } else {
-                let (x, y, direction) = tale.pos(pos);
+                let (normal, direction) = tale.pos(pos);
                 tale.length -= pos;
-                tale.x = x;
-                tale.y = y;
+                tale.normal = normal;
                 tale.direction = direction;
                 break;
             }

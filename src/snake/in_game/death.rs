@@ -3,8 +3,8 @@ use bevy::{prelude::*, time::Virtual};
 use crate::snake::GameState;
 
 use super::{
-    collision::inside_arena,
     food::{spawn_apple, Food, FoodAssets, PendingFood, MAX_TOTAL_FOOD},
+    planet::{distance, on_land, orientation, tangent, GLOBE_RADIUS},
     render::update_snake_visual,
     Snake,
 };
@@ -45,10 +45,10 @@ pub(super) fn animate_deaths(
         Query<&mut Transform, Without<Snake>>,
     )>,
 ) {
-    let mut occupied: Vec<Vec2> = params
+    let mut occupied: Vec<Vec3> = params
         .p0()
         .iter()
-        .map(|t| t.translation.truncate())
+        .map(|t| t.translation.normalize())
         .collect();
     let mut transforms = params.p1();
     for (entity, mut death) in &mut dying {
@@ -60,10 +60,10 @@ pub(super) fn animate_deaths(
                 if occupied.len() >= MAX_TOTAL_FOOD {
                     break;
                 }
-                if !inside_arena(pos, DROP_RADIUS + 0.02)
+                if !on_land(pos, DROP_RADIUS + 0.02)
                     || occupied
                         .iter()
-                        .any(|existing| existing.distance(pos) < 0.17)
+                        .any(|existing| distance(*existing, pos) < 0.17)
                 {
                     continue;
                 }
@@ -79,7 +79,11 @@ pub(super) fn animate_deaths(
                         delay: 0.12 * i as f32 / count as f32,
                         angle,
                     },
-                    Transform::from_xyz(pos.x, pos.y, 0.005).with_scale(Vec3::splat(0.00375)),
+                    Transform::from_translation(pos * (GLOBE_RADIUS + 0.005))
+                        .with_scale(Vec3::splat(0.00375))
+                        .with_rotation(
+                            orientation(pos, tangent(pos)) * Quat::from_rotation_z(angle),
+                        ),
                 ));
                 occupied.push(pos);
             }
@@ -102,7 +106,7 @@ pub(super) fn animate_deaths(
 
 /// Sample evenly along the actual curved body (rather than a straight
 /// line between head and tail). A longer snake leaves more food.
-fn drop_positions(snake: &Snake) -> Vec<Vec2> {
+fn drop_positions(snake: &Snake) -> Vec<Vec3> {
     let length: f32 = snake.elements.iter().map(|e| e.length).sum();
     let count = ((length / DROP_SPACING).ceil() as usize).clamp(1, MAX_DROPS_PER_SNAKE);
     let mut positions = Vec::with_capacity(count);
@@ -115,8 +119,8 @@ fn drop_positions(snake: &Snake) -> Vec<Vec2> {
             index += 1;
         }
         if let Some(element) = snake.elements.get(index) {
-            let (x, y, _) = element.pos((distance - start).clamp(0.0, element.length));
-            positions.push(Vec2::new(x, y));
+            let (normal, _) = element.pos((distance - start).clamp(0.0, element.length));
+            positions.push(normal);
         }
     }
     positions

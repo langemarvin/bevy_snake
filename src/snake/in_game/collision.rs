@@ -2,29 +2,28 @@ use bevy::prelude::*;
 
 use crate::snake::Scoreboard;
 
-use super::{death::DyingSnake, food::Food, Snake};
+use super::{
+    death::DyingSnake,
+    food::Food,
+    planet::{direction_to, distance, on_land, GLOBE_RADIUS},
+    Snake,
+};
 
-/// The visible rail centres remain at +/-4 and +/-3.5. Collision uses
-/// their inner edges so fitting the camera never changes the playfield.
-pub(super) fn inside_arena(point: Vec2, radius: f32) -> bool {
-    point.x.abs() + radius < 3.95 && point.y.abs() + radius < 3.45
-}
-
-/// Immutable geometry of one snake at the start of a simulation step.
-/// Taking snapshots makes comparisons independent of ECS iteration order.
+/// Immutable world-space body snapshot. Arc segments are sampled finely
+/// in 3D, so the globe has no coordinate seam or special pole collision.
 pub(super) struct Body {
     pub entity: Entity,
-    pub head: Vec2,
-    pub direction: f32,
+    pub head: Vec3,
+    pub direction: Vec3,
     pub radius: f32,
     max_speed: f32,
-    segments: Vec<(Vec2, Vec2, f32)>,
+    segments: Vec<(Vec3, Vec3, f32)>,
 }
 
 impl Body {
     pub fn new(entity: Entity, snake: &Snake) -> Self {
         let last = snake.elements.last().expect("snake always has a path");
-        let (x, y, direction) = last.pos(last.length);
+        let (head, direction) = last.pos(last.length);
         let mut segments = Vec::new();
         let mut distance_to_head = 0.0;
         for elem in snake.elements.iter().rev() {
@@ -32,15 +31,15 @@ impl Body {
             for step in (0..steps).rev() {
                 let start = elem.length * step as f32 / steps as f32;
                 let end = elem.length * (step + 1) as f32 / steps as f32;
-                let (ax, ay, _) = elem.pos(start);
-                let (bx, by, _) = elem.pos(end);
-                segments.push((Vec2::new(ax, ay), Vec2::new(bx, by), distance_to_head));
+                let (a, _) = elem.pos(start);
+                let (b, _) = elem.pos(end);
+                segments.push((a * GLOBE_RADIUS, b * GLOBE_RADIUS, distance_to_head));
                 distance_to_head += end - start;
             }
         }
         Self {
             entity,
-            head: Vec2::new(x, y),
+            head,
             direction,
             radius: snake.width,
             max_speed: snake.speed * if snake.bot.is_none() { 2.0 } else { 1.0 },
@@ -48,11 +47,7 @@ impl Body {
         }
     }
 
-    /// Spawn exclusion includes a close ring in every direction and an
-    /// expanding forward corridor. The latter accounts for reaction time
-    /// at maximum speed, including the player's boost, not just current
-    /// body geometry.
-    pub fn spawn_danger(&self, point: Vec2, spawn_radius: f32) -> bool {
+    pub fn spawn_danger(&self, point: Vec3, spawn_radius: f32) -> bool {
         head_spawn_danger(
             self.head,
             self.direction,
@@ -63,43 +58,41 @@ impl Body {
         )
     }
 
-    pub fn hits(&self, point: Vec2, radius: f32, own_body: bool) -> bool {
+    pub fn hits(&self, point: Vec3, radius: f32, own_body: bool) -> bool {
         let clearance = self.radius + radius;
-        self.segments.iter().any(|&(a, b, distance)| {
-            // The head is naturally connected to its own neck; don't
-            // mistake that connection for a collision with its tail.
-            (!own_body || distance > clearance * 2.0 + 0.10)
-                && segment_distance_squared(point, a, b) < clearance * clearance
+        let world_pos = point * GLOBE_RADIUS;
+        self.segments.iter().any(|&(a, b, d)| {
+            (!own_body || d > clearance * 2.0 + 0.10)
+                && segment_distance_squared(world_pos, a, b) < clearance * clearance
         })
     }
 }
 
+/// Keep spawns outside the head's nearby ring and likely forward
+/// approach over the sphere; no wrapping artefacts at the poles.
 fn head_spawn_danger(
-    head: Vec2,
-    direction: f32,
+    head: Vec3,
+    direction: Vec3,
     head_radius: f32,
     max_speed: f32,
-    point: Vec2,
+    point: Vec3,
     spawn_radius: f32,
 ) -> bool {
-    let offset = point - head;
-    let combined_radius = head_radius + spawn_radius;
-    // Protect immediate turns in either direction.
-    let near = combined_radius + 0.65;
-    if offset.length_squared() < near * near {
+    let distance = distance(head, point);
+    let combined = head_radius + spawn_radius;
+    if distance < combined + 0.65 {
         return true;
     }
-    let forward = Vec2::new(direction.cos(), direction.sin());
-    let along = offset.dot(forward);
-    let sideways = offset.dot(Vec2::new(-forward.y, forward.x)).abs();
-    // About 0.75 s to react; widen the corridor for steering instead of
-    // assuming the head continues on a perfectly straight line.
-    along >= 0.0
-        && along < max_speed * 0.75 + combined_radius
-        && sideways < 0.30 + combined_radius + along * 0.45
+    if distance > max_speed * 0.75 + combined + 0.9 {
+        return false;
+    }
+    let offset = direction_to(head, point) * distance;
+    let along = offset.dot(direction);
+    let sideways = offset.dot(head.cross(direction)).abs();
+    along >= 0.0 && along < max_speed * 0.75 + combined && sideways < 0.30 + combined + along * 0.45
 }
 
-fn segment_distance_squared(point: Vec2, a: Vec2, b: Vec2) -> f32 {
+fn segment_distance_squared(point: Vec3, a: Vec3, b: Vec3) -> f32 {
     let delta = b - a;
     let t = if delta.length_squared() > f32::EPSILON {
         ((point - a).dot(delta) / delta.length_squared()).clamp(0.0, 1.0)
@@ -119,10 +112,11 @@ pub fn check_collisions(
     let dead: Vec<_> = bodies
         .iter()
         .filter(|body| {
-            !inside_arena(body.head, body.radius)
+            !on_land(body.head, body.radius)
+                // Water and other snakes are lethal; crossing one's own trail is safe.
                 || bodies
                     .iter()
-                    .any(|other| other.hits(body.head, body.radius, other.entity == body.entity))
+                    .any(|other| other.entity != body.entity && other.hits(body.head, body.radius, false))
         })
         .map(|body| body.entity)
         .collect();
@@ -131,25 +125,23 @@ pub fn check_collisions(
         let Ok((_, snake)) = snakes.get(*entity) else {
             continue;
         };
-        // A dying snake stops moving and colliding immediately. Its
-        // geometry remains for the death animation and edible drops.
         commands
             .entity(*entity)
             .remove::<Snake>()
             .insert(DyingSnake::new(snake.clone()));
     }
 
-    // One apple can only be claimed once, even if several heads reach it
-    // during the same fixed tick. The closest surviving head wins.
+    // One claim per apple. Only living snakes can consume the food.
     for (entity, transform, fruit) in &food {
-        let pos = transform.translation.truncate();
+        let pos = transform.translation.normalize();
         let winner = bodies
             .iter()
-            .filter(|b| !dead.contains(&b.entity) && b.head.distance(pos) < b.radius + fruit.radius)
+            .filter(|b| {
+                !dead.contains(&b.entity) && distance(b.head, pos) < b.radius + fruit.radius
+            })
             .min_by(|a, b| {
-                a.head
-                    .distance_squared(pos)
-                    .total_cmp(&b.head.distance_squared(pos))
+                distance(a.head, pos)
+                    .total_cmp(&distance(b.head, pos))
                     .then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits()))
             });
         if let Some(winner) = winner {
@@ -167,41 +159,27 @@ pub fn check_collisions(
 
 #[cfg(test)]
 mod tests {
+    use super::super::planet::advance;
     use super::*;
 
     #[test]
     fn spawn_excludes_nearby_heads_and_their_forward_path() {
-        let danger = |point| head_spawn_danger(Vec2::ZERO, 0.0, 0.05, 3.0, point, 0.05);
-        assert!(danger(Vec2::new(0.0, 0.6))); // near a turning head
-        assert!(danger(Vec2::new(2.0, 0.0))); // boosted player approaching
-        assert!(danger(Vec2::new(1.5, 0.6))); // likely turn
-        assert!(!danger(Vec2::new(-1.5, 0.0))); // behind the head
-        assert!(!danger(Vec2::new(0.0, 2.0))); // well off its path
-        assert!(head_spawn_danger(
-            Vec2::ZERO,
-            std::f32::consts::FRAC_PI_2,
-            0.05,
-            1.25,
-            Vec2::new(0.0, 0.9),
-            0.05
-        ));
+        let at = |arc| advance(Vec3::Z, Vec3::X, 0.0, arc).0;
+        let danger = |p| head_spawn_danger(Vec3::Z, Vec3::X, 0.05, 3.0, p, 0.05);
+        assert!(danger(at(2.0)));
+        assert!(danger(advance(Vec3::Z, Vec3::Y, 0.0, 0.6).0));
+        assert!(!danger(at(-1.5)));
+        assert!(!danger(-Vec3::Z));
     }
 
     #[test]
-    fn wall_uses_visible_inner_edge() {
-        assert!(inside_arena(Vec2::new(3.8, 0.0), 0.05));
-        assert!(!inside_arena(Vec2::new(3.94, 0.0), 0.05));
-        assert!(!inside_arena(Vec2::new(0.0, -3.44), 0.05));
-    }
-
-    #[test]
-    fn distance_detects_between_samples_and_degenerate_segments() {
+    fn segment_distance_works_at_arbitrary_orientation() {
         assert!(
-            (segment_distance_squared(Vec2::new(0.5, 0.1), Vec2::ZERO, Vec2::X) - 0.01).abs()
+            (segment_distance_squared(Vec3::new(0.5, 0.1, 0.0), Vec3::ZERO, Vec3::X) - 0.01).abs()
                 < 0.00001
         );
         assert_eq!(
-            segment_distance_squared(Vec2::X, Vec2::ZERO, Vec2::ZERO),
+            segment_distance_squared(Vec3::X, Vec3::ZERO, Vec3::ZERO),
             1.0
         );
     }

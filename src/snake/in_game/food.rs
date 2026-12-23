@@ -2,7 +2,8 @@ use bevy::{prelude::*, time::Virtual};
 use rand::Rng;
 
 use super::{
-    collision::{inside_arena, Body},
+    collision::Body,
+    planet::{distance, on_land, orientation, random_normal, tangent, GLOBE_RADIUS},
     Snake,
 };
 
@@ -70,16 +71,16 @@ pub(super) fn setup_food_assets(
 pub(super) fn spawn_apple(
     commands: &mut Commands,
     assets: &FoodAssets,
-    pos: Vec2,
+    pos: Vec3,
     radius: f32,
     variant: usize,
     angle: f32,
 ) -> Entity {
     commands
         .spawn((
-            Transform::from_xyz(pos.x, pos.y, radius * 0.83)
+            Transform::from_translation(pos * (GLOBE_RADIUS + radius * 0.83))
                 .with_scale(Vec3::splat(radius))
-                .with_rotation(Quat::from_rotation_z(angle)),
+                .with_rotation(orientation(pos, tangent(pos)) * Quat::from_rotation_z(angle)),
             Visibility::default(),
         ))
         .with_children(|apple| {
@@ -120,13 +121,13 @@ pub(super) fn spawn_food(
     let bodies: Vec<_> = snakes.iter().map(|(e, s)| Body::new(e, s)).collect();
     let mut rng = rand::thread_rng();
     for _ in 0..32 {
-        let pos = Vec2::new(rng.gen_range(-3.7..3.7), rng.gen_range(-3.2..3.2));
+        let pos = random_normal(&mut rng);
         let radius = rng.gen_range(0.075..0.105);
-        if !inside_arena(pos, radius)
+        if !on_land(pos, radius)
             || bodies.iter().any(|b| b.hits(pos, radius + 0.12, false))
             || food
                 .iter()
-                .any(|f| f.translation.truncate().distance(pos) < 0.32)
+                .any(|f| distance(f.translation.normalize(), pos) < 0.32)
         {
             continue;
         }
@@ -157,8 +158,11 @@ pub(super) fn animate_pending_food(
         let radius = drop.food.radius;
         let grow = 0.05 + 0.95 * (1.0 - (1.0 - t).powi(3));
         transform.scale = Vec3::splat(radius * grow);
-        transform.translation.z = radius * 0.83 * grow + (std::f32::consts::PI * t).sin() * 0.20;
-        transform.rotation = Quat::from_rotation_z(drop.angle + t * std::f32::consts::TAU);
+        let normal = transform.translation.normalize();
+        transform.translation = normal
+            * (GLOBE_RADIUS + radius * 0.83 * grow + (std::f32::consts::PI * t).sin() * 0.20);
+        transform.rotation = orientation(normal, tangent(normal))
+            * Quat::from_rotation_z(drop.angle + t * std::f32::consts::TAU);
         if t >= 1.0 {
             commands
                 .entity(entity)
