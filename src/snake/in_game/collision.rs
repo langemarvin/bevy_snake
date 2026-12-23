@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 
-use crate::snake::{GameState, Scoreboard};
+use crate::snake::Scoreboard;
 
-use super::{food::Food, Snake};
+use super::{death::DyingSnake, food::Food, Snake};
 
 /// The visible rail centres remain at +/-4 and +/-3.5. Collision uses
 /// their inner edges so fitting the camera never changes the playfield.
@@ -111,7 +111,6 @@ fn segment_distance_squared(point: Vec2, a: Vec2, b: Vec2) -> f32 {
 
 pub fn check_collisions(
     mut commands: Commands,
-    mut next_state: ResMut<NextState<GameState>>,
     food: Query<(Entity, &Transform, &Food)>,
     mut snakes: Query<(Entity, &mut Snake)>,
     mut scoreboard: ResMut<Scoreboard>,
@@ -132,13 +131,12 @@ pub fn check_collisions(
         let Ok((_, snake)) = snakes.get(*entity) else {
             continue;
         };
-        if snake.bot.is_some() {
-            // Child head and tail meshes are removed with the snake.
-            // The missing bot slot will respawn with an entirely fresh path.
-            commands.entity(*entity).despawn();
-        } else {
-            next_state.set(GameState::GameOver);
-        }
+        // A dying snake stops moving and colliding immediately. Its
+        // geometry remains for the death animation and edible drops.
+        commands
+            .entity(*entity)
+            .remove::<Snake>()
+            .insert(DyingSnake::new(snake.clone()));
     }
 
     // One apple can only be claimed once, even if several heads reach it

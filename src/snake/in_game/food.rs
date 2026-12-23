@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy::{prelude::*, time::Virtual};
 use rand::Rng;
 
 use super::{
@@ -7,19 +7,112 @@ use super::{
 };
 
 const FOOD_COUNT: usize = 22;
+pub(super) const MAX_TOTAL_FOOD: usize = 80;
 
-#[derive(Debug, Component)]
+#[derive(Debug, Clone, Copy, Component)]
 pub(crate) struct Food {
     pub radius: f32,
     pub growth: f32,
 }
 
-pub(super) fn spawn_food(
+/// A corpse fragment pops up and settles into a smaller apple. It cannot
+/// be collected until the animation finishes.
+#[derive(Debug, Component)]
+pub(crate) struct PendingFood {
+    pub food: Food,
+    pub elapsed: f32,
+    pub delay: f32,
+    pub angle: f32,
+}
+
+#[derive(Resource)]
+pub(super) struct FoodAssets {
+    sphere: Handle<Mesh>,
+    stalk: Handle<Mesh>,
+    fruit: [Handle<StandardMaterial>; 3],
+    stem: Handle<StandardMaterial>,
+    leaf: Handle<StandardMaterial>,
+}
+
+pub(super) fn setup_food_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    // All apples (including corpse drops) share geometry and materials.
+    let fruit = [
+        Color::srgb(0.91, 0.075, 0.10),
+        Color::srgb(0.46, 0.85, 0.13),
+        Color::srgb(1.0, 0.66, 0.08),
+    ]
+    .map(|color| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            perceptual_roughness: 0.28,
+            ..default()
+        })
+    });
+    commands.insert_resource(FoodAssets {
+        sphere: meshes.add(Sphere::new(1.0)),
+        stalk: meshes.add(Cylinder::new(0.11, 0.52)),
+        fruit,
+        stem: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.31, 0.17, 0.07),
+            ..default()
+        }),
+        leaf: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.12, 0.59, 0.20),
+            ..default()
+        }),
+    });
+}
+
+pub(super) fn spawn_apple(
+    commands: &mut Commands,
+    assets: &FoodAssets,
+    pos: Vec2,
+    radius: f32,
+    variant: usize,
+    angle: f32,
+) -> Entity {
+    commands
+        .spawn((
+            Transform::from_xyz(pos.x, pos.y, radius * 0.83)
+                .with_scale(Vec3::splat(radius))
+                .with_rotation(Quat::from_rotation_z(angle)),
+            Visibility::default(),
+        ))
+        .with_children(|apple| {
+            // Squat, two-lobed apple with brown stem and tilted green leaf.
+            for x in [-0.24, 0.24] {
+                apple.spawn((
+                    Mesh3d(assets.sphere.clone()),
+                    MeshMaterial3d(assets.fruit[variant].clone()),
+                    Transform::from_xyz(x, 0.0, 0.0).with_scale(Vec3::new(0.76, 0.93, 0.83)),
+                ));
+            }
+            apple.spawn((
+                Mesh3d(assets.stalk.clone()),
+                MeshMaterial3d(assets.stem.clone()),
+                Transform::from_xyz(0.0, 0.0, 0.95)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+            ));
+            apple.spawn((
+                Mesh3d(assets.sphere.clone()),
+                MeshMaterial3d(assets.leaf.clone()),
+                Transform::from_xyz(0.34, 0.02, 1.0)
+                    .with_rotation(Quat::from_rotation_y(-0.25))
+                    .with_scale(Vec3::new(0.42, 0.16, 0.07)),
+            ));
+        })
+        .id()
+}
+
+pub(super) fn spawn_food(
+    mut commands: Commands,
+    assets: Res<FoodAssets>,
     snakes: Query<(Entity, &Snake)>,
-    food: Query<&Transform, With<Food>>,
+    food: Query<&Transform, Or<(With<Food>, With<PendingFood>)>>,
 ) {
     if food.iter().count() >= FOOD_COUNT {
         return;
@@ -37,63 +130,40 @@ pub(super) fn spawn_food(
         {
             continue;
         }
-        let color = match rng.gen_range(0..3) {
-            0 => Color::srgb(0.91, 0.075, 0.10),
-            1 => Color::srgb(0.46, 0.85, 0.13),
-            _ => Color::srgb(1.0, 0.66, 0.08),
-        };
-        let fruit = materials.add(StandardMaterial {
-            base_color: color,
-            perceptual_roughness: 0.28,
-            ..default()
+        let entity = spawn_apple(
+            &mut commands,
+            &assets,
+            pos,
+            radius,
+            rng.gen_range(0..3),
+            rng.gen_range(0.0..std::f32::consts::TAU),
+        );
+        commands.entity(entity).insert(Food {
+            radius,
+            growth: 0.65,
         });
-        let stem = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.31, 0.17, 0.07),
-            ..default()
-        });
-        let leaf = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.12, 0.59, 0.20),
-            ..default()
-        });
-        let sphere = meshes.add(Sphere::new(1.0));
-        let stalk = meshes.add(Cylinder::new(0.11, 0.52));
-        // A squat, two-lobed apple with a brown stem and tilted green
-        // leaf, all genuine 3D meshes. The parent supplies its world radius.
-        commands
-            .spawn((
-                Food {
-                    radius,
-                    growth: 0.65,
-                },
-                Transform::from_xyz(pos.x, pos.y, radius * 0.83)
-                    .with_scale(Vec3::splat(radius))
-                    .with_rotation(Quat::from_rotation_z(
-                        rng.gen_range(0.0..std::f32::consts::TAU),
-                    )),
-                Visibility::default(),
-            ))
-            .with_children(|apple| {
-                for x in [-0.24, 0.24] {
-                    apple.spawn((
-                        Mesh3d(sphere.clone()),
-                        MeshMaterial3d(fruit.clone()),
-                        Transform::from_xyz(x, 0.0, 0.0).with_scale(Vec3::new(0.76, 0.93, 0.83)),
-                    ));
-                }
-                apple.spawn((
-                    Mesh3d(stalk),
-                    MeshMaterial3d(stem),
-                    Transform::from_xyz(0.0, 0.0, 0.95)
-                        .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-                ));
-                apple.spawn((
-                    Mesh3d(sphere),
-                    MeshMaterial3d(leaf),
-                    Transform::from_xyz(0.34, 0.02, 1.0)
-                        .with_rotation(Quat::from_rotation_y(-0.25))
-                        .with_scale(Vec3::new(0.42, 0.16, 0.07)),
-                ));
-            });
         return;
+    }
+}
+
+pub(super) fn animate_pending_food(
+    mut commands: Commands,
+    time: Res<Time<Virtual>>,
+    mut drops: Query<(Entity, &mut PendingFood, &mut Transform)>,
+) {
+    for (entity, mut drop, mut transform) in &mut drops {
+        drop.elapsed += time.delta_secs();
+        let t = ((drop.elapsed - drop.delay) / 0.38).clamp(0.0, 1.0);
+        let radius = drop.food.radius;
+        let grow = 0.05 + 0.95 * (1.0 - (1.0 - t).powi(3));
+        transform.scale = Vec3::splat(radius * grow);
+        transform.translation.z = radius * 0.83 * grow + (std::f32::consts::PI * t).sin() * 0.20;
+        transform.rotation = Quat::from_rotation_z(drop.angle + t * std::f32::consts::TAU);
+        if t >= 1.0 {
+            commands
+                .entity(entity)
+                .remove::<PendingFood>()
+                .insert(drop.food);
+        }
     }
 }

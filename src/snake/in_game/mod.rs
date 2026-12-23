@@ -1,5 +1,6 @@
 mod ai;
 mod collision;
+mod death;
 mod food;
 mod movement;
 mod render;
@@ -14,7 +15,8 @@ use bevy::{
     time::{Fixed, Virtual},
 };
 use collision::check_collisions;
-use food::{spawn_food, Food};
+use death::{animate_deaths, DyingSnake};
+use food::{animate_pending_food, setup_food_assets, spawn_food, Food, PendingFood};
 use movement::move_snakes;
 use render::update_meshes;
 
@@ -30,19 +32,24 @@ impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
-        app.add_systems(Startup, render::spawn_arena);
+        app.add_systems(Startup, (render::spawn_arena, setup_food_assets));
         app.add_systems(
             FixedUpdate,
             (move_snakes, check_collisions, spawn_bots, spawn_food)
                 .chain()
                 .run_if(in_state(GameState::InGame)),
         );
-        app.add_systems(Update, update_meshes.run_if(in_state(GameState::InGame)));
+        app.add_systems(
+            Update,
+            (update_meshes, animate_deaths, animate_pending_food)
+                .chain()
+                .run_if(in_state(GameState::InGame)),
+        );
         app.insert_resource(Time::<Fixed>::from_hz(60.0));
     }
 }
 
-#[derive(Debug, Component)]
+#[derive(Debug, Clone, Component)]
 #[require(Transform)]
 pub struct Snake {
     pub(self) elements: Vec<SnakeElement>,
@@ -113,7 +120,7 @@ fn try_setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut scoreboard: ResMut<Scoreboard>,
-    entity_query: Query<(), With<Snake>>,
+    entity_query: Query<(), Or<(With<Snake>, With<DyingSnake>)>>,
 ) {
     if entity_query.iter().next().is_some() {
         return;
@@ -140,11 +147,14 @@ fn spawn_bots(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     snakes: Query<(Entity, &Snake)>,
-    food: Query<&Transform, With<Food>>,
+    food: Query<&Transform, Or<(With<Food>, With<PendingFood>)>>,
+    dying: Query<&DyingSnake>,
 ) {
     // At most one spawn per simulation update: deferred spawns cannot overlap.
-    let Some(slot) = (0..BOT_COUNT).find(|slot| !snakes.iter().any(|(_, s)| s.bot == Some(*slot)))
-    else {
+    let Some(slot) = (0..BOT_COUNT).find(|slot| {
+        !snakes.iter().any(|(_, s)| s.bot == Some(*slot))
+            && !dying.iter().any(|d| d.snake.bot == Some(*slot))
+    }) else {
         return;
     };
     let bodies: Vec<_> = snakes.iter().map(|(e, s)| Body::new(e, s)).collect();
@@ -277,7 +287,7 @@ fn spawn_snake(
 
 pub fn teardown(
     mut commands: Commands,
-    entity_query: Query<Entity, Or<(With<Snake>, With<Food>)>>,
+    entity_query: Query<Entity, Or<(With<Snake>, With<Food>, With<DyingSnake>, With<PendingFood>)>>,
 ) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn();
@@ -370,7 +380,18 @@ mod tests {
             .init_resource::<NextState<GameState>>()
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
-            .add_systems(Update, (check_collisions, spawn_bots).chain());
+            .init_resource::<Time<Virtual>>()
+            .add_systems(Startup, setup_food_assets)
+            .add_systems(
+                Update,
+                (
+                    check_collisions,
+                    animate_deaths,
+                    animate_pending_food,
+                    spawn_bots,
+                )
+                    .chain(),
+            );
         let player = app
             .world_mut()
             .spawn(test_snake(None, Vec2::ZERO, 0.0))
@@ -381,10 +402,25 @@ mod tests {
         let old_id = app.world_mut().spawn(old).id();
         app.world_mut().resource_mut::<Scoreboard>().score = 7;
         app.update();
+        assert!(app.world().get::<DyingSnake>(old_id).is_some());
+        assert!(app.world().get::<Snake>(old_id).is_none());
+        let world = app.world_mut();
+        let mut pending = world.query::<&PendingFood>();
+        assert!(pending.iter(world).count() >= 1);
+        let mut snakes = world.query::<&Snake>();
+        assert!(!snakes.iter(world).any(|s| s.bot == Some(0)));
+        world
+            .resource_mut::<Time<Virtual>>()
+            .advance_by(std::time::Duration::from_secs_f32(
+                death::DEATH_DURATION + 0.05,
+            ));
+        app.update();
         assert!(app.world().get_entity(old_id).is_err());
         assert!(app.world().get_entity(player).is_ok());
         assert_eq!(app.world().resource::<Scoreboard>().score, 7);
         let world = app.world_mut();
+        let mut drops = world.query::<&Food>();
+        assert!(drops.iter(world).any(|food| food.growth == 0.25));
         let mut query = world.query::<&Snake>();
         let bot = query
             .iter(world)

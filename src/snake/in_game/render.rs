@@ -72,33 +72,40 @@ pub fn update_meshes(
     mut transforms: Query<&mut Transform, Without<Snake>>,
 ) {
     for snake in &snakes {
-        let Some(mut mesh) = meshes.get_mut(&snake.body_mesh) else {
-            continue;
-        };
-        let Some(first) = snake.elements.first() else {
-            continue;
-        };
-        let Some(last) = snake.elements.last() else {
-            continue;
-        };
-        let (tail_x, tail_y, _) = first.pos(0.0);
-        let (head_x, head_y, direction) = last.pos(last.length);
-        let radius = snake.width;
-        let z = radius + 0.006;
-        if let Ok(mut tail) = transforms.get_mut(snake.tail_visual) {
-            *tail = Transform::from_xyz(tail_x, tail_y, z).with_scale(Vec3::splat(radius));
-        }
-        if let Ok(mut head) = transforms.get_mut(snake.head_visual) {
-            *head = Transform::from_xyz(head_x, head_y, z)
-                .with_rotation(Quat::from_rotation_z(direction))
-                .with_scale(Vec3::new(1.26, 1.13, 1.08) * radius);
-        }
-
-        let tube = build_tube(&snake.elements, radius);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, tube.positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, tube.normals);
-        mesh.insert_indices(Indices::U32(tube.indices));
+        update_snake_visual(snake, snake.width, &mut meshes, &mut transforms);
     }
+}
+
+pub(super) fn update_snake_visual(
+    snake: &Snake,
+    radius: f32,
+    meshes: &mut Assets<Mesh>,
+    transforms: &mut Query<&mut Transform, Without<Snake>>,
+) {
+    let Some(mut mesh) = meshes.get_mut(&snake.body_mesh) else {
+        return;
+    };
+    let Some(first) = snake.elements.first() else {
+        return;
+    };
+    let Some(last) = snake.elements.last() else {
+        return;
+    };
+    let (tail_x, tail_y, _) = first.pos(0.0);
+    let (head_x, head_y, direction) = last.pos(last.length);
+    let z = radius + 0.006;
+    if let Ok(mut tail) = transforms.get_mut(snake.tail_visual) {
+        *tail = Transform::from_xyz(tail_x, tail_y, z).with_scale(Vec3::splat(radius));
+    }
+    if let Ok(mut head) = transforms.get_mut(snake.head_visual) {
+        *head = Transform::from_xyz(head_x, head_y, z)
+            .with_rotation(Quat::from_rotation_z(direction))
+            .with_scale(Vec3::new(1.26, 1.13, 1.08) * radius);
+    }
+    let tube = build_tube(&snake.elements, radius);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, tube.positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, tube.normals);
+    mesh.insert_indices(Indices::U32(tube.indices));
 }
 
 #[derive(Default)]

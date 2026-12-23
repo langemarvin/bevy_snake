@@ -8,8 +8,8 @@ use bevy::{
 use super::{ai::choose_curvature, collision::Body, food::Food, Snake, SnakeElement};
 
 // Curvature is inverse turn radius in world units. The player can now
-// turn 2.5 times as sharply without changing forward speed.
-const PLAYER_TURN_CURVATURE: f32 = 2.5;
+// turn 1.5 times as sharply without changing forward speed.
+const PLAYER_TURN_CURVATURE: f32 = 1.5;
 
 pub fn move_snakes(
     inputs: Res<ButtonInput<KeyCode>>,
