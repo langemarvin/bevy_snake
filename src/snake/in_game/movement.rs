@@ -1,11 +1,6 @@
-use std::f32::consts::PI;
-
 use bevy::{
     input::ButtonInput,
-    math::{Quat, Vec3},
-    prelude::{
-        Camera3d, KeyCode, Local, ParamSet, PointLight, Query, Res, Transform, With, Without,
-    },
+    prelude::{KeyCode, Query, Res},
     time::{Time, Virtual},
 };
 
@@ -15,11 +10,6 @@ pub fn move_snakes(
     inputs: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Virtual>>,
     mut snakes_query: Query<&mut Snake>,
-    mut param_set: ParamSet<(
-        Query<&mut Transform, (With<Camera3d>, Without<PointLight>)>,
-        Query<&mut Transform, (With<PointLight>, Without<Camera3d>)>,
-    )>,
-    mut camera_direction: Local<f32>,
 ) {
     let mut curvature = 0f32;
     let speed_multiplier = if inputs.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
@@ -71,29 +61,5 @@ pub fn move_snakes(
         }
         let dead_elements = dead_elements.min(snake.elements.len() - 1);
         snake.elements.drain(0..dead_elements);
-        // Update camera
-        if let Some(head) = snake.elements.last_mut() {
-            let (x, y, direction) = head.pos(head.length);
-            {
-                let mut camera_query = param_set.p0();
-                let Ok(mut camera_transform) = camera_query.single_mut() else {
-                    continue;
-                };
-                let target_direction = direction - 0.5 * PI;
-                let speed = ((target_direction - *camera_direction) * 0.2)
-                    .abs()
-                    .min(0.2)
-                    .max(0.01);
-                let new_rotation =
-                    *camera_direction + (target_direction - *camera_direction) * speed;
-                camera_transform.rotation =
-                    Quat::from_euler(bevy::math::EulerRot::XYZ, 0., 0., new_rotation);
-                camera_transform.translation = Vec3::new(x, y, 1.0);
-                *camera_direction = new_rotation;
-            }
-            for mut light_transform in param_set.p1().iter_mut() {
-                light_transform.translation = Vec3::new(x, y, 1.0);
-            }
-        }
     }
 }

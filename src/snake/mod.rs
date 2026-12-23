@@ -43,16 +43,32 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         Camera2d,
         IsDefaultUiCamera,
     ));
-    // Camera
+    // Keep the entire arena in an orthographic overhead view. The slight tilt
+    // reveals height without changing the controls or the XY playfield.
+    commands.insert_resource(ClearColor(Color::srgb(0.022, 0.045, 0.065)));
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.79, 0.88, 1.0),
+        brightness: 180.0,
+        ..default()
+    });
     commands.spawn((
         Camera3d::default(),
+        Transform::from_xyz(0.0, -3.4, 12.0).looking_at(Vec3::ZERO, Vec3::Y),
         Projection::Orthographic(OrthographicProjection {
-            scale: 1.8,
-            scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: 5.,
+            scaling_mode: ScalingMode::AutoMin {
+                min_width: 9.3,
+                min_height: 8.6,
             },
             ..OrthographicProjection::default_3d()
         }),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 12_000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(-3.0, 4.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // Scoreboard
     let font = TextFont {
