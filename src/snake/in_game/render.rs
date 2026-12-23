@@ -10,8 +10,8 @@ use bevy::{
 use super::{
     death::DyingSnake,
     planet::{
-        color, orientation, random_normal, sun_direction, tangent, GLOBE_RADIUS, SUN_DISTANCE,
-        SUN_RADIUS,
+        color, foreground_sun_opacity, orientation, random_normal, sun_direction, tangent,
+        GLOBE_RADIUS, SUN_DISTANCE, SUN_RADIUS,
     },
     Snake, SnakeElement,
 };
@@ -55,8 +55,9 @@ pub fn spawn_planet(
     ));
     let sphere = meshes.add(Sphere::new(1.0));
     let sun = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.80, 0.28),
+        base_color: Color::srgba(1.0, 0.80, 0.28, 1.0),
         emissive: LinearRgba::rgb(260.0, 120.0, 18.0),
+        alpha_mode: AlphaMode::Blend,
         ..default()
     });
     let halo = materials.add(StandardMaterial {
@@ -67,7 +68,11 @@ pub fn spawn_planet(
     });
     commands
         .spawn((
-            Sun,
+            Sun {
+                core: sun.clone(),
+                halo: halo.clone(),
+                opacity: 1.0,
+            },
             Transform::from_translation(sun_direction() * SUN_DISTANCE),
             Visibility::default(),
         ))
@@ -88,7 +93,11 @@ pub fn spawn_planet(
 }
 
 #[derive(Component)]
-pub(super) struct Sun;
+pub(super) struct Sun {
+    core: Handle<StandardMaterial>,
+    halo: Handle<StandardMaterial>,
+    opacity: f32,
+}
 
 fn planet_mesh() -> Mesh {
     const LAT: usize = 96;
@@ -193,7 +202,8 @@ pub(super) fn follow_player(
     time: Res<Time<Virtual>>,
     mut rig: Local<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
-    mut sun: Single<&mut Visibility, With<Sun>>,
+    mut sun: Single<(&mut Sun, &mut Visibility)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let player = snakes.iter().find(|s| s.bot.is_none()).or_else(|| {
         dying
@@ -238,16 +248,28 @@ pub(super) fn follow_player(
     let target = normal * GLOBE_RADIUS + up * 0.18;
     let eye = normal * (GLOBE_RADIUS + 3.1) - up * 1.8;
     **camera = Transform::from_translation(eye).looking_at(target, up);
-    // The sun remains at a fixed world position and the directional light
-    // remains fixed. Avoid a foreground sun covering the playable surface
-    // when viewing from exactly the sun's direction.
-    let alignment = camera.translation.normalize().dot(sun_direction());
-    let projected = SUN_DISTANCE * (1.0 - alignment * alignment).max(0.0).sqrt();
-    **sun = if alignment > 0.0 && projected < GLOBE_RADIUS + SUN_RADIUS * 1.4 {
+    // Fade the visual sun smoothly when it would obstruct the foreground
+    // of the planet. Project along the actual tilted view axis. The
+    // world's fixed directional sunlight is never changed.
+    let toward_camera = camera.rotation * Vec3::Z;
+    let alignment = toward_camera.dot(sun_direction());
+    let target_opacity = foreground_sun_opacity(alignment);
+    let (sun, visibility) = &mut *sun;
+    let blend = 1.0 - (-dt * 8.0).exp();
+    sun.opacity += (target_opacity - sun.opacity) * blend;
+    let opacity = sun.opacity.clamp(0.0, 1.0);
+    **visibility = if opacity < 0.001 && target_opacity == 0.0 {
         Visibility::Hidden
     } else {
         Visibility::Visible
     };
+    if let Some(mut core) = materials.get_mut(&sun.core) {
+        core.base_color = Color::srgba(1.0, 0.80, 0.28, opacity);
+        core.emissive = LinearRgba::rgb(260.0 * opacity, 120.0 * opacity, 18.0 * opacity);
+    }
+    if let Some(mut halo) = materials.get_mut(&sun.halo) {
+        halo.base_color = Color::srgba(1.0, 0.55, 0.10, 0.12 * opacity);
+    }
 }
 
 pub fn update_meshes(

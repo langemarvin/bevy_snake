@@ -13,6 +13,19 @@ pub(crate) fn sun_direction() -> Vec3 {
     SUN_DIRECTION.normalize()
 }
 
+/// Fade foreground sun before it overlaps the playable disk, rather
+/// than toggling its visibility. The real sunlight is independent of this.
+pub(super) fn foreground_sun_opacity(alignment: f32) -> f32 {
+    if alignment <= 0.0 {
+        return 1.0;
+    }
+    let projected = SUN_DISTANCE * (1.0 - alignment * alignment).max(0.0).sqrt();
+    let inner = GLOBE_RADIUS + SUN_RADIUS * 0.5;
+    let outer = GLOBE_RADIUS + SUN_RADIUS * 1.4 + 0.45;
+    let t = ((projected - inner) / (outer - inner)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Great-circle distance in game world units.
 pub(super) fn distance(a: Vec3, b: Vec3) -> f32 {
     a.cross(b).length().atan2(a.dot(b)) * GLOBE_RADIUS
@@ -95,6 +108,22 @@ mod tests {
             assert!((n.length() - 1.0).abs() < 0.0001);
             assert!(n.dot(t).abs() < 0.0001);
             assert!((t.length() - 1.0).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn foreground_sun_fades_smoothly_at_the_globe_edge() {
+        assert_eq!(foreground_sun_opacity(1.0), 0.0);
+        assert_eq!(foreground_sun_opacity(0.0), 1.0);
+        assert_eq!(foreground_sun_opacity(-1.0), 1.0);
+        let middle = foreground_sun_opacity(0.63);
+        assert!(middle > 0.0 && middle < 1.0);
+        for i in 0..1000 {
+            let a = i as f32 / 1000.0;
+            let b = (i + 1) as f32 / 1000.0;
+            let (x, y) = (foreground_sun_opacity(a), foreground_sun_opacity(b));
+            assert!(x >= y);
+            assert!((x - y).abs() < 0.02);
         }
     }
 
