@@ -6,23 +6,17 @@ pub(crate) const GLOBE_RADIUS: f32 = 2.2;
 // A single fixed sun defines the day/night terminator. The world
 // itself is all grass and contains no blocked terrain.
 pub(crate) const SUN_DIRECTION: Vec3 = Vec3::new(-0.88, 0.42, 0.20);
-pub(crate) const SUN_DISTANCE: f32 = 3.45;
-pub(crate) const SUN_RADIUS: f32 = 0.27;
+pub(crate) const SUN_DISTANCE: f32 = 9.0;
+pub(crate) const SUN_RADIUS: f32 = 0.42;
 
 pub(crate) fn sun_direction() -> Vec3 {
     SUN_DIRECTION.normalize()
 }
 
-/// Fade foreground sun before it overlaps the playable disk, rather
-/// than toggling its visibility. The real sunlight is independent of this.
-pub(super) fn foreground_sun_opacity(alignment: f32) -> f32 {
-    if alignment <= 0.0 {
-        return 1.0;
-    }
-    let projected = SUN_DISTANCE * (1.0 - alignment * alignment).max(0.0).sqrt();
-    let inner = GLOBE_RADIUS + SUN_RADIUS * 0.5;
-    let outer = GLOBE_RADIUS + SUN_RADIUS * 1.4 + 0.45;
-    let t = ((projected - inner) / (outer - inner)).clamp(0.0, 1.0);
+/// Fade only when the distant sun passes the camera's near plane.
+/// Planetary occultation is ordinary depth testing, not a visibility toggle.
+pub(super) fn sun_near_plane_opacity(depth: f32) -> f32 {
+    let t = (depth / 1.2).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -112,19 +106,12 @@ mod tests {
     }
 
     #[test]
-    fn foreground_sun_fades_smoothly_at_the_globe_edge() {
-        assert_eq!(foreground_sun_opacity(1.0), 0.0);
-        assert_eq!(foreground_sun_opacity(0.0), 1.0);
-        assert_eq!(foreground_sun_opacity(-1.0), 1.0);
-        let middle = foreground_sun_opacity(0.63);
-        assert!(middle > 0.0 && middle < 1.0);
-        for i in 0..1000 {
-            let a = i as f32 / 1000.0;
-            let b = (i + 1) as f32 / 1000.0;
-            let (x, y) = (foreground_sun_opacity(a), foreground_sun_opacity(b));
-            assert!(x >= y);
-            assert!((x - y).abs() < 0.02);
-        }
+    fn sun_orbit_is_beyond_the_entire_camera_orbit() {
+        let camera_distance = ((GLOBE_RADIUS + 3.1).powi(2) + 1.8_f32.powi(2)).sqrt();
+        assert!(SUN_DISTANCE - SUN_RADIUS * 1.4 > camera_distance);
+        assert_eq!(sun_near_plane_opacity(-1.0), 0.0);
+        assert_eq!(sun_near_plane_opacity(1.2), 1.0);
+        assert!((sun_near_plane_opacity(0.6) - 0.5).abs() < 0.00001);
     }
 
     #[test]

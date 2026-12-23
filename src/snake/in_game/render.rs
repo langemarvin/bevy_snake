@@ -10,7 +10,7 @@ use bevy::{
 use super::{
     death::DyingSnake,
     planet::{
-        color, foreground_sun_opacity, orientation, random_normal, sun_direction, tangent,
+        color, orientation, random_normal, sun_direction, sun_near_plane_opacity, tangent,
         GLOBE_RADIUS, SUN_DISTANCE, SUN_RADIUS,
     },
     Snake, SnakeElement,
@@ -248,12 +248,12 @@ pub(super) fn follow_player(
     let target = normal * GLOBE_RADIUS + up * 0.18;
     let eye = normal * (GLOBE_RADIUS + 3.1) - up * 1.8;
     **camera = Transform::from_translation(eye).looking_at(target, up);
-    // Fade the visual sun smoothly when it would obstruct the foreground
-    // of the planet. Project along the actual tilted view axis. The
-    // world's fixed directional sunlight is never changed.
-    let toward_camera = camera.rotation * Vec3::Z;
-    let alignment = toward_camera.dot(sun_direction());
-    let target_opacity = foreground_sun_opacity(alignment);
+    // The star's fixed orbit lies beyond every possible camera position.
+    // It can never enter between the camera and planet. Let normal depth
+    // testing hide it behind the globe, and only softly fade at the near plane.
+    let camera_forward = camera.rotation * -Vec3::Z;
+    let depth = (sun_direction() * SUN_DISTANCE - eye).dot(camera_forward);
+    let target_opacity = sun_near_plane_opacity(depth);
     let (sun, visibility) = &mut *sun;
     let blend = 1.0 - (-dt * 8.0).exp();
     sun.opacity += (target_opacity - sun.opacity) * blend;
