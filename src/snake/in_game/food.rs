@@ -3,6 +3,7 @@ use rand::Rng;
 
 use super::{
     collision::Body,
+    object_glow,
     planet::{distance, orientation, random_normal, tangent, GLOBE_RADIUS},
     Snake,
 };
@@ -49,6 +50,7 @@ pub(super) fn setup_food_assets(
     .map(|color| {
         materials.add(StandardMaterial {
             base_color: color,
+            emissive: object_glow(color),
             perceptual_roughness: 0.28,
             ..default()
         })

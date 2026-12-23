@@ -1,6 +1,7 @@
 mod ai;
 mod collision;
 mod death;
+mod fireflies;
 mod food;
 mod movement;
 pub(super) mod planet;
@@ -32,7 +33,14 @@ impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
-        app.add_systems(Startup, (render::spawn_planet, setup_food_assets));
+        app.add_systems(
+            Startup,
+            (
+                render::spawn_planet,
+                setup_food_assets,
+                fireflies::spawn_fireflies,
+            ),
+        );
         app.add_systems(
             FixedUpdate,
             (move_snakes, check_collisions, spawn_bots, spawn_food)
@@ -49,6 +57,10 @@ impl Plugin for InGamePlugin {
             )
                 .chain()
                 .run_if(in_state(GameState::InGame)),
+        );
+        app.add_systems(
+            Update,
+            fireflies::animate_fireflies.run_if(in_state(GameState::InGame)),
         );
         app.insert_resource(Time::<Fixed>::from_hz(60.0));
     }
@@ -114,6 +126,13 @@ fn try_setup(
         Vec3::Z,
         Vec3::X,
     );
+}
+
+// Game objects remain readable on the dark side without illuminating
+// the planet: this is material emission, not a second light source.
+fn object_glow(color: Color) -> LinearRgba {
+    let c = color.to_linear();
+    LinearRgba::new(c.red * 0.10, c.green * 0.10, c.blue * 0.10, 1.0)
 }
 
 const BOT_COUNT: usize = 3;
@@ -190,11 +209,13 @@ fn spawn_snake(
     ));
     let snake_material = materials.add(StandardMaterial {
         base_color: body_color,
+        emissive: object_glow(body_color),
         perceptual_roughness: 0.36,
         ..default()
     });
     let head_material = materials.add(StandardMaterial {
         base_color: head_color,
+        emissive: object_glow(head_color),
         perceptual_roughness: 0.36,
         ..default()
     });
@@ -409,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn crossing_own_trail_is_not_lethal() {
+    fn crossing_own_trail_kills_player() {
         let mut app = collision_app();
         let mut snake = test_snake(None, Vec3::Z, Vec3::X);
         snake.elements = vec![SnakeElement {
@@ -417,6 +438,22 @@ mod tests {
             direction: Vec3::X,
             curvature: 0.0,
             length: std::f32::consts::TAU * planet::GLOBE_RADIUS,
+        }];
+        let player = app.world_mut().spawn(snake).id();
+        app.update();
+        assert!(app.world().get::<Snake>(player).is_none());
+        assert!(app.world().get::<DyingSnake>(player).is_some());
+    }
+
+    #[test]
+    fn touching_the_connected_neck_is_not_a_self_collision() {
+        let mut app = collision_app();
+        let mut snake = test_snake(None, Vec3::Z, Vec3::X);
+        snake.elements = vec![SnakeElement {
+            normal: Vec3::Z,
+            direction: Vec3::X,
+            curvature: 1.5,
+            length: 0.75,
         }];
         let player = app.world_mut().spawn(snake).id();
         app.update();

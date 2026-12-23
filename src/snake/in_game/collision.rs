@@ -112,11 +112,11 @@ pub fn check_collisions(
     let dead: Vec<_> = bodies
         .iter()
         .filter(|body| {
-            // There is no blocked terrain or outer border. Only other snakes
-            // are lethal; crossing one's own trail is safe.
-            bodies.iter().any(|other| {
-                other.entity != body.entity && other.hits(body.head, body.radius, false)
-            })
+            // There is no blocked terrain or outer border, but both another
+            // snake and a non-adjacent part of one's own body are lethal.
+            bodies
+                .iter()
+                .any(|other| other.hits(body.head, body.radius, other.entity == body.entity))
         })
         .map(|body| body.entity)
         .collect();

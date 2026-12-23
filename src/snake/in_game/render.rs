@@ -1,3 +1,4 @@
+use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::f32::consts::{PI, TAU};
 
 use bevy::{
@@ -8,7 +9,10 @@ use bevy::{
 
 use super::{
     death::DyingSnake,
-    planet::{color, orientation, sun_direction, tangent, GLOBE_RADIUS, SUN_DISTANCE, SUN_RADIUS},
+    planet::{
+        color, orientation, random_normal, sun_direction, tangent, GLOBE_RADIUS, SUN_DISTANCE,
+        SUN_RADIUS,
+    },
     Snake, SnakeElement,
 };
 
@@ -52,7 +56,7 @@ pub fn spawn_planet(
     let sphere = meshes.add(Sphere::new(1.0));
     let sun = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.80, 0.28),
-        unlit: true,
+        emissive: LinearRgba::rgb(260.0, 120.0, 18.0),
         ..default()
     });
     let halo = materials.add(StandardMaterial {
@@ -123,30 +127,41 @@ fn grass_mesh() -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
-    // Fibonacci sampling across the sphere, with tiny curved color marks.
-    // Each vertex is projected back to the spherical shell: the silhouette
-    // stays smooth even at grazing viewing angles.
-    for i in 0..3800 {
-        let y = 1.0 - 2.0 * (i as f32 + 0.5) / 3800.0;
-        let phi = i as f32 * 2.399963;
-        let r = (1.0 - y * y).sqrt();
-        let n = Vec3::new(r * phi.cos(), y, r * phi.sin());
-        let x = tangent(n);
-        let y = n.cross(x);
-        let angle = (i as f32 * 1.618034).rem_euclid(TAU);
-        let along = x * angle.cos() + y * angle.sin();
-        let across = n.cross(along);
-        let shade = (i as f32 * 1.95).sin() * 0.013;
-        for side in [-1.0_f32, 1.0] {
-            for offset in [
-                across * (side * 0.009 - 0.004) - along * 0.015,
-                across * (side * 0.009 + 0.004) - along * 0.015,
-                along * 0.026 + across * (side * 0.014),
+    // Seeded irregular clusters, rather than a Fibonacci/grid pattern.
+    // The short blades cluster together into tufts of varying size;
+    // tips rise only slightly, leaving the globe's outline smooth.
+    let mut rng = StdRng::seed_from_u64(0x6a2a551);
+    for _ in 0..1150 {
+        let center = random_normal(&mut rng);
+        let x = tangent(center);
+        let y = center.cross(x);
+        let spread = rng.gen_range(0.025..0.10);
+        let blades = rng.gen_range(4..10);
+        let shade = rng.gen_range(-0.013..0.015);
+        for _ in 0..blades {
+            let angle = rng.gen_range(0.0..TAU);
+            let d = rng.gen_range(0.0..spread);
+            let n = (center * GLOBE_RADIUS + (x * angle.cos() + y * angle.sin()) * d).normalize();
+            let along = Quat::from_axis_angle(n, rng.gen_range(0.0..TAU)) * tangent(n);
+            let across = n.cross(along);
+            let width = rng.gen_range(0.003..0.006);
+            let length = rng.gen_range(0.018..0.044);
+            let height = rng.gen_range(0.004..0.014);
+            for (offset, elevation, tip) in [
+                (-across * width - along * length * 0.3, 0.0025, false),
+                (along * length, height, true),
+                (across * width - along * length * 0.3, 0.0025, false),
             ] {
                 let v = (n * GLOBE_RADIUS + offset).normalize();
-                positions.push((v * (GLOBE_RADIUS + 0.0025)).to_array());
+                positions.push((v * (GLOBE_RADIUS + elevation)).to_array());
                 normals.push(v.to_array());
-                colors.push([0.065 + shade, 0.19 + shade * 1.5, 0.023, 1.0]);
+                let bright = if tip { 0.014 } else { 0.0 };
+                colors.push([
+                    0.065 + shade + bright,
+                    0.19 + shade * 1.6 + bright * 2.0,
+                    0.023,
+                    1.0,
+                ]);
             }
         }
     }
@@ -156,12 +171,27 @@ fn grass_mesh() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
+#[derive(Debug)]
+pub(super) struct CameraRig {
+    normal: Vec3,
+    up: Vec3,
+}
+impl Default for CameraRig {
+    fn default() -> Self {
+        Self {
+            normal: Vec3::Z,
+            up: Vec3::X,
+        }
+    }
+}
+
 /// Close overhead camera tracks both head position and heading, like the
 /// original Snake camera, but in the player's moving tangent frame.
 pub(super) fn follow_player(
     snakes: Query<&Snake>,
     dying: Query<&DyingSnake>,
     time: Res<Time<Virtual>>,
+    mut rig: Local<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
     mut sun: Single<&mut Visibility, With<Sun>>,
 ) {
@@ -175,7 +205,7 @@ pub(super) fn follow_player(
         return;
     };
     let (head, heading) = last.pos(last.length);
-    let old_normal = camera.translation.normalize();
+    let old_normal = rig.normal;
     let dt = time.delta_secs().min(0.25);
     // Snap only after a far-away round restart, otherwise track smoothly.
     let snap = old_normal.dot(head) < 0.5;
@@ -186,7 +216,7 @@ pub(super) fn follow_player(
     } else {
         head
     };
-    let previous_up = camera.rotation * Vec3::Y;
+    let previous_up = rig.up;
     let transported = Quat::from_rotation_arc(old_normal, normal) * previous_up;
     let up = (transported - normal * transported.dot(normal)).normalize_or_zero();
     let up = if up.length_squared() > 0.5 {
@@ -201,11 +231,17 @@ pub(super) fn follow_player(
     let angle = normal.dot(up.cross(desired)).atan2(up.dot(desired));
     let turn_blend = if snap { 1.0 } else { 1.0 - (-dt * 5.0).exp() };
     let up = Quat::from_axis_angle(normal, angle * turn_blend) * up;
-    **camera = Transform::from_translation(normal * 6.0).looking_at(normal * GLOBE_RADIUS, up);
+    rig.normal = normal;
+    rig.up = up;
+    // Lean back about 30 degrees from the zenith, looking slightly ahead
+    // of the head. This reveals the globe's curvature and the road ahead.
+    let target = normal * GLOBE_RADIUS + up * 0.18;
+    let eye = normal * (GLOBE_RADIUS + 3.1) - up * 1.8;
+    **camera = Transform::from_translation(eye).looking_at(target, up);
     // The sun remains at a fixed world position and the directional light
     // remains fixed. Avoid a foreground sun covering the playable surface
     // when viewing from exactly the sun's direction.
-    let alignment = normal.dot(sun_direction());
+    let alignment = camera.translation.normalize().dot(sun_direction());
     let projected = SUN_DISTANCE * (1.0 - alignment * alignment).max(0.0).sqrt();
     **sun = if alignment > 0.0 && projected < GLOBE_RADIUS + SUN_RADIUS * 1.4 {
         Visibility::Hidden

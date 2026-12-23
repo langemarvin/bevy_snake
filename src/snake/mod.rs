@@ -6,7 +6,9 @@ pub mod pause;
 use bevy::app::AppExit;
 use bevy::{
     camera::ScalingMode,
+    core_pipeline::tonemapping::Tonemapping,
     input::{keyboard::KeyboardInput, ButtonState},
+    post_process::bloom::{Bloom, BloomPrefilter},
     prelude::*,
     ui::IsDefaultUiCamera,
 };
@@ -53,7 +55,26 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 0.0, 6.0).looking_at(Vec3::ZERO, Vec3::X),
+        // Built-in HDR post-processing: only highlights contribute to
+        // bloom, so terrain and the HUD stay crisp.
+        Tonemapping::TonyMcMapface,
+        Bloom {
+            intensity: 0.18,
+            low_frequency_boost: 0.55,
+            max_mip_dimension: 256,
+            prefilter: BloomPrefilter {
+                threshold: 1.0,
+                threshold_softness: 0.35,
+            },
+            ..Bloom::OLD_SCHOOL
+        },
+        Transform::from_translation(
+            Vec3::Z * (in_game::planet::GLOBE_RADIUS + 3.1) - Vec3::X * 1.8,
+        )
+        .looking_at(
+            Vec3::Z * in_game::planet::GLOBE_RADIUS + Vec3::X * 0.18,
+            Vec3::X,
+        ),
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::AutoMin {
                 min_width: 3.45,
