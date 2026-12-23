@@ -48,6 +48,8 @@ pub struct Snake {
     pub(self) elements: Vec<SnakeElement>,
     /// None identifies the player; a slot identifies a computer-controlled snake.
     pub(self) bot: Option<usize>,
+    pub(self) bot_curvature: f32,
+    pub(self) bot_rethink: f32,
     pub(self) body_mesh: Handle<Mesh>,
     pub(self) head_visual: Entity,
     pub(self) tail_visual: Entity,
@@ -253,6 +255,8 @@ fn spawn_snake(
                     direction,
                 }],
                 bot,
+                bot_curvature: 0.0,
+                bot_rethink: 0.0,
                 body_mesh: snake_mesh.clone(),
                 head_visual,
                 tail_visual,
@@ -284,6 +288,8 @@ mod tests {
         let tail = head - Vec2::new(direction.cos(), direction.sin()) * BOT_LENGTH;
         Snake {
             bot,
+            bot_curvature: 0.0,
+            bot_rethink: 0.0,
             elements: vec![SnakeElement {
                 length: BOT_LENGTH,
                 x: tail.x,

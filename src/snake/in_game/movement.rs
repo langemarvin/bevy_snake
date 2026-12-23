@@ -34,15 +34,34 @@ pub fn move_snakes(
             1.0
         };
     }
-    let bodies: Vec<_> = snakes_query.iter().map(|(e, s)| Body::new(e, &s)).collect();
-    let fruit: Vec<Vec2> = food.iter().map(|f| f.translation.truncate()).collect();
+    // A tenth of a second between decisions is responsive but avoids
+    // evaluating dozens of candidate trajectories at every physics tick.
+    let dt = time.delta_secs();
+    let rethink = snakes_query
+        .iter()
+        .any(|(_, s)| s.bot.is_some() && s.bot_rethink <= dt);
+    let bodies: Vec<_> = if rethink {
+        snakes_query.iter().map(|(e, s)| Body::new(e, &s)).collect()
+    } else {
+        Vec::new()
+    };
+    let fruit: Vec<Vec2> = if rethink {
+        food.iter().map(|f| f.translation.truncate()).collect()
+    } else {
+        Vec::new()
+    };
     for (entity, mut snake) in snakes_query.iter_mut() {
         let (curvature, speed_multiplier) = if snake.bot.is_some() {
-            let body = bodies
-                .iter()
-                .find(|body| body.entity == entity)
-                .expect("snapshot for each snake");
-            (choose_curvature(body, &bodies, &fruit), 1.0)
+            snake.bot_rethink -= dt;
+            if snake.bot_rethink <= 0.0 {
+                let body = bodies
+                    .iter()
+                    .find(|body| body.entity == entity)
+                    .expect("snapshot for each snake");
+                snake.bot_curvature = choose_curvature(body, &bodies, &fruit);
+                snake.bot_rethink = 0.10;
+            }
+            (snake.bot_curvature, 1.0)
         } else {
             (curvature, speed_multiplier)
         };
