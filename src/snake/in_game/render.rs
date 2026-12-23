@@ -199,7 +199,7 @@ impl Default for CameraRig {
 pub(super) fn follow_player(
     snakes: Query<&Snake>,
     dying: Query<&DyingSnake>,
-    time: Res<Time<Virtual>>,
+    time: Res<Time<Real>>,
     mut rig: Local<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
     mut sun: Single<(&mut Sun, &mut Visibility)>,

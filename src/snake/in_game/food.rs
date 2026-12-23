@@ -1,4 +1,8 @@
-use bevy::{prelude::*, time::Virtual};
+use crate::snake::hud::PickupKind;
+use bevy::{
+    prelude::*,
+    time::{Fixed, Virtual},
+};
 use rand::Rng;
 
 use super::{
@@ -19,12 +23,38 @@ pub(crate) struct Food {
 
 /// A corpse fragment pops up and settles into a smaller apple. It cannot
 /// be collected until the animation finishes.
-#[derive(Debug, Component)]
+#[derive(Debug, Clone, Copy, Component)]
 pub(crate) struct PendingFood {
     pub food: Food,
     pub elapsed: f32,
     pub delay: f32,
     pub angle: f32,
+}
+
+#[derive(Debug, Clone, Copy, Component)]
+pub(crate) struct PickupId(pub u64);
+
+#[derive(Debug, Clone, Copy, Component)]
+pub(crate) struct PickupVisual {
+    pub kind: PickupKind,
+    pub radius: f32,
+    pub variant: usize,
+    pub angle: f32,
+}
+
+#[derive(Debug, Clone, Copy, Component)]
+pub(crate) struct Heart {
+    pub radius: f32,
+}
+
+#[derive(Resource)]
+pub(super) struct HeartClock {
+    pub remaining: f32,
+}
+impl Default for HeartClock {
+    fn default() -> Self {
+        Self { remaining: 15.0 }
+    }
 }
 
 #[derive(Resource)]
@@ -34,6 +64,8 @@ pub(super) struct FoodAssets {
     fruit: [Handle<StandardMaterial>; 3],
     stem: Handle<StandardMaterial>,
     leaf: Handle<StandardMaterial>,
+    heart: Handle<StandardMaterial>,
+    heart_tip: Handle<Mesh>,
 }
 
 pub(super) fn setup_food_assets(
@@ -67,6 +99,13 @@ pub(super) fn setup_food_assets(
             base_color: Color::srgb(0.12, 0.59, 0.20),
             ..default()
         }),
+        heart: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.98, 0.12, 0.36),
+            emissive: LinearRgba::rgb(0.22, 0.018, 0.055),
+            perceptual_roughness: 0.35,
+            ..default()
+        }),
+        heart_tip: meshes.add(Cone::new(0.75, 1.15)),
     });
 }
 
@@ -78,7 +117,7 @@ pub(super) fn spawn_apple(
     variant: usize,
     angle: f32,
 ) -> Entity {
-    commands
+    let entity = commands
         .spawn((
             Transform::from_translation(pos * (GLOBE_RADIUS + radius * 0.83))
                 .with_scale(Vec3::splat(radius))
@@ -108,7 +147,106 @@ pub(super) fn spawn_apple(
                     .with_scale(Vec3::new(0.42, 0.16, 0.07)),
             ));
         })
-        .id()
+        .id();
+    commands.entity(entity).insert((
+        PickupId(entity.to_bits()),
+        PickupVisual {
+            kind: PickupKind::Apple,
+            radius,
+            variant,
+            angle,
+        },
+    ));
+    entity
+}
+
+pub(super) fn spawn_heart(
+    commands: &mut Commands,
+    assets: &FoodAssets,
+    pos: Vec3,
+    radius: f32,
+    angle: f32,
+) -> Entity {
+    let entity = commands
+        .spawn((
+            Heart { radius },
+            Transform::from_translation(pos * (GLOBE_RADIUS + radius * 0.60))
+                .with_scale(Vec3::splat(radius))
+                .with_rotation(orientation(pos, tangent(pos)) * Quat::from_rotation_z(angle)),
+            Visibility::default(),
+        ))
+        .with_children(|heart| {
+            for side in [-1.0, 1.0] {
+                heart.spawn((
+                    Mesh3d(assets.sphere.clone()),
+                    MeshMaterial3d(assets.heart.clone()),
+                    Transform::from_xyz(side * 0.38, 0.27, 0.0)
+                        .with_scale(Vec3::new(0.58, 0.63, 0.46)),
+                ));
+            }
+            heart.spawn((
+                Mesh3d(assets.heart_tip.clone()),
+                MeshMaterial3d(assets.heart.clone()),
+                Transform::from_xyz(0.0, -0.22, 0.0)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::PI))
+                    .with_scale(Vec3::new(1.0, 1.0, 0.63)),
+            ));
+        })
+        .id();
+    commands.entity(entity).insert((
+        PickupId(entity.to_bits()),
+        PickupVisual {
+            kind: PickupKind::Heart,
+            radius,
+            variant: 0,
+            angle,
+        },
+    ));
+    entity
+}
+
+/// A single rare heart can exist anywhere on the globe. Wait at least
+/// 15 seconds at the start of a round, then 25–40 seconds after each one.
+pub(super) fn spawn_rare_heart(
+    mut commands: Commands,
+    time: Res<Time<Fixed>>,
+    mut clock: ResMut<HeartClock>,
+    assets: Res<FoodAssets>,
+    snakes: Query<(Entity, &Snake)>,
+    hearts: Query<(), With<Heart>>,
+    pickups: Query<&Transform, With<PickupVisual>>,
+) {
+    if !hearts.is_empty() {
+        return;
+    }
+    clock.remaining -= time.delta_secs();
+    if clock.remaining > 0.0 {
+        return;
+    }
+    let bodies: Vec<_> = snakes.iter().map(|(e, s)| Body::new(e, s)).collect();
+    let mut rng = rand::thread_rng();
+    for _ in 0..32 {
+        let n = random_normal(&mut rng);
+        if bodies
+            .iter()
+            .any(|b| b.hits(n, 0.34, false) || b.spawn_danger(n, 0.13))
+            || pickups
+                .iter()
+                .any(|p| distance(p.translation.normalize(), n) < 0.38)
+        {
+            continue;
+        }
+        spawn_heart(
+            &mut commands,
+            &assets,
+            n,
+            0.13,
+            rng.gen_range(0.0..std::f32::consts::TAU),
+        );
+        clock.remaining = rng.gen_range(25.0..40.0);
+        return;
+    }
+    clock.remaining = 1.0;
 }
 
 pub(super) fn spawn_food(
@@ -116,6 +254,7 @@ pub(super) fn spawn_food(
     assets: Res<FoodAssets>,
     snakes: Query<(Entity, &Snake)>,
     food: Query<&Transform, Or<(With<Food>, With<PendingFood>)>>,
+    hearts: Query<&Transform, With<Heart>>,
 ) {
     if food.iter().count() >= FOOD_COUNT {
         return;
@@ -129,6 +268,9 @@ pub(super) fn spawn_food(
             || food
                 .iter()
                 .any(|f| distance(f.translation.normalize(), pos) < 0.32)
+            || hearts
+                .iter()
+                .any(|f| distance(f.translation.normalize(), pos) < 0.35)
         {
             continue;
         }

@@ -4,8 +4,8 @@ mod snake;
 use bevy::window::WindowResolution;
 use bevy::{prelude::*, render::renderer::RenderDevice, window::PrimaryWindow};
 use snake::{
-    game_over::GameOverPlugin, handle_core_input, in_game::InGamePlugin, pause::PausePlugin, setup,
-    update_scoreboard_text, GameState, Scoreboard,
+    game_over::GameOverPlugin, handle_core_input, hud, in_game::InGamePlugin, pause::PausePlugin,
+    setup, GameState, Scoreboard,
 };
 
 fn main() {
@@ -24,9 +24,23 @@ fn main() {
     app.add_plugins(DefaultPlugins);
     app.add_plugins((InGamePlugin, PausePlugin, GameOverPlugin))
         .init_resource::<Scoreboard>()
-        .add_systems(Startup, (setup, adjust_window_size))
+        .add_message::<hud::PickupCollected>()
+        .add_systems(Startup, (setup, adjust_window_size, hud::setup_hud))
         .add_systems(Update, handle_touch_start)
-        .add_systems(PostUpdate, update_scoreboard_text)
+        .add_systems(
+            PostUpdate,
+            (
+                hud::update_counts,
+                hud::start_pickup_flights,
+                hud::animate_pickup_flights,
+            )
+                .chain(),
+        )
+        .add_systems(
+            OnEnter(GameState::Rewinding),
+            (hud::clear_flights, hud::show_rewind),
+        )
+        .add_systems(OnExit(GameState::Rewinding), hud::hide_rewind)
         .add_systems(Update, handle_core_input)
         .init_state::<GameState>();
     app.run();
@@ -50,7 +64,9 @@ fn handle_touch_start(
     state: Res<State<GameState>>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if *state.get() != GameState::InGame && touches.iter_just_pressed().next().is_some() {
+    if matches!(*state.get(), GameState::Pause | GameState::GameOver)
+        && touches.iter_just_pressed().next().is_some()
+    {
         next_state.set(GameState::InGame);
     }
 }

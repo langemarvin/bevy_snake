@@ -5,6 +5,7 @@ mod food;
 mod movement;
 pub(super) mod planet;
 mod render;
+mod rewind;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -15,9 +16,13 @@ use bevy::{
 };
 use collision::check_collisions;
 use death::{animate_deaths, DyingSnake};
-use food::{animate_pending_food, setup_food_assets, spawn_food, Food, PendingFood};
+use food::{
+    animate_pending_food, setup_food_assets, spawn_food, spawn_rare_heart, Food, Heart, HeartClock,
+    PendingFood,
+};
 use movement::move_snakes;
 use render::update_meshes;
+use rewind::{RewindHistory, SnakeState};
 
 use self::collision::Body;
 use planet::{advance, distance, random_normal, tangent};
@@ -30,14 +35,24 @@ pub struct InGamePlugin;
 
 impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<RewindHistory>()
+            .init_resource::<HeartClock>();
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
         app.add_systems(Startup, (render::spawn_planet, setup_food_assets));
         app.add_systems(
             FixedUpdate,
-            (move_snakes, check_collisions, spawn_bots, spawn_food)
+            (
+                move_snakes,
+                check_collisions,
+                spawn_bots,
+                spawn_food,
+                spawn_rare_heart,
+                rewind::record_history,
+            )
                 .chain()
-                .run_if(in_state(GameState::InGame)),
+                .run_if(in_state(GameState::InGame))
+                .run_if(|history: Res<RewindHistory>| !history.rewinding()),
         );
         app.add_systems(
             Update,
@@ -50,6 +65,17 @@ impl Plugin for InGamePlugin {
                 .chain()
                 .run_if(in_state(GameState::InGame)),
         );
+        app.add_systems(
+            Update,
+            (
+                rewind::play_rewind,
+                update_meshes,
+                rewind::render_dying_snapshots,
+                render::follow_player,
+            )
+                .chain()
+                .run_if(in_state(GameState::Rewinding)),
+        );
         app.insert_resource(Time::<Fixed>::from_hz(60.0));
     }
 }
@@ -57,6 +83,7 @@ impl Plugin for InGamePlugin {
 #[derive(Debug, Clone, Component)]
 #[require(Transform)]
 pub struct Snake {
+    pub(self) life_id: u64,
     pub(self) elements: Vec<SnakeElement>,
     /// None identifies the player; a slot identifies a computer-controlled snake.
     pub(self) bot: Option<usize>,
@@ -98,6 +125,8 @@ fn try_setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut scoreboard: ResMut<Scoreboard>,
+    mut history: ResMut<RewindHistory>,
+    mut heart_clock: ResMut<HeartClock>,
     entity_query: Query<(), Or<(With<Snake>, With<DyingSnake>)>>,
 ) {
     if entity_query.iter().next().is_some() {
@@ -105,6 +134,9 @@ fn try_setup(
     }
     // Reset scoreboard
     scoreboard.score = 0;
+    scoreboard.hearts = 0;
+    history.reset();
+    *heart_clock = HeartClock::default();
 
     spawn_snake(
         &mut commands,
@@ -132,7 +164,7 @@ fn spawn_bots(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     snakes: Query<(Entity, &Snake)>,
-    food: Query<&Transform, Or<(With<Food>, With<PendingFood>)>>,
+    food: Query<&Transform, Or<(With<Food>, With<PendingFood>, With<Heart>)>>,
     dying: Query<&DyingSnake>,
 ) {
     // At most one spawn per simulation update: deferred spawns cannot overlap.
@@ -183,14 +215,23 @@ fn spawn_snake(
     head: Vec3,
     direction: Vec3,
 ) {
+    let state = SnakeState::initial(bot, head, direction);
+    spawn_snake_snapshot(commands, meshes, materials, &state);
+}
+
+fn spawn_snake_snapshot(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    state: &SnakeState,
+) {
+    let bot = state.bot;
     let (body_color, head_color) = match bot {
         None => (Color::srgb(0.07, 0.79, 0.63), Color::srgb(0.42, 1.0, 0.73)),
         Some(0) => (Color::srgb(0.13, 0.40, 0.92), Color::srgb(0.30, 0.68, 1.0)),
         Some(1) => (Color::srgb(0.77, 0.25, 0.82), Color::srgb(0.98, 0.52, 1.0)),
         Some(_) => (Color::srgb(0.93, 0.48, 0.12), Color::srgb(1.0, 0.78, 0.26)),
     };
-    let length = if bot.is_some() { BOT_LENGTH } else { 1.0 };
-    let (tail, tail_direction) = advance(head, direction, 0.0, -length);
     let snake_mesh = meshes.add(Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::all(),
@@ -244,35 +285,49 @@ fn spawn_snake(
             Transform::from_scale(Vec3::splat(0.05)),
         ))
         .id();
-    commands
-        .spawn((
-            Snake {
-                elements: vec![SnakeElement {
-                    length,
-                    normal: tail,
-                    curvature: 0.0,
-                    direction: tail_direction,
-                }],
-                bot,
-                bot_curvature: 0.0,
-                bot_rethink: 0.0,
-                body_mesh: snake_mesh.clone(),
-                head_visual,
-                tail_visual,
-                speed: if bot.is_some() { 1.25 } else { 1.5 },
-                width: BOT_WIDTH,
-                change_length: 0.0,
-            },
-            Mesh3d(snake_mesh),
-            MeshMaterial3d(snake_material),
-            NoFrustumCulling,
-        ))
-        .add_children(&[head_visual, tail_visual]);
+    let mut entity = commands.spawn((
+        Mesh3d(snake_mesh.clone()),
+        MeshMaterial3d(snake_material),
+        NoFrustumCulling,
+        Transform::default(),
+    ));
+    let snake = Snake {
+        life_id: if state.life_id == 0 {
+            entity.id().to_bits()
+        } else {
+            state.life_id
+        },
+        elements: state.elements.clone(),
+        bot,
+        bot_curvature: state.bot_curvature,
+        bot_rethink: state.bot_rethink,
+        body_mesh: snake_mesh,
+        head_visual,
+        tail_visual,
+        speed: state.speed,
+        width: state.width,
+        change_length: state.change_length,
+    };
+    if let Some((elapsed, spawned_drops)) = state.death {
+        entity.insert(DyingSnake::with_progress(snake, elapsed, spawned_drops));
+    } else {
+        entity.insert(snake);
+    }
+    entity.add_children(&[head_visual, tail_visual]);
 }
 
 pub fn teardown(
     mut commands: Commands,
-    entity_query: Query<Entity, Or<(With<Snake>, With<Food>, With<DyingSnake>, With<PendingFood>)>>,
+    entity_query: Query<
+        Entity,
+        Or<(
+            With<Snake>,
+            With<Food>,
+            With<DyingSnake>,
+            With<PendingFood>,
+            With<Heart>,
+        )>,
+    >,
 ) {
     for entity in entity_query.iter() {
         commands.entity(entity).despawn();
@@ -286,6 +341,11 @@ mod tests {
     fn test_snake(bot: Option<usize>, head: Vec3, direction: Vec3) -> Snake {
         let (tail, tail_direction) = advance(head, direction, 0.0, -BOT_LENGTH);
         Snake {
+            life_id: if bot.is_some() {
+                42 + bot.unwrap() as u64
+            } else {
+                1
+            },
             bot,
             bot_curvature: 0.0,
             bot_rethink: 0.0,
@@ -307,6 +367,8 @@ mod tests {
     fn collision_app() -> App {
         let mut app = App::new();
         app.init_resource::<Scoreboard>()
+            .init_resource::<RewindHistory>()
+            .add_message::<crate::snake::hud::PickupCollected>()
             .init_resource::<NextState<GameState>>()
             .add_systems(Update, check_collisions);
         app
@@ -358,9 +420,36 @@ mod tests {
     }
 
     #[test]
+    fn enemy_hit_awards_ten_apples_and_one_heart_not_repeatable_by_rewind() {
+        let mut app = collision_app();
+        let player = app
+            .world_mut()
+            .spawn(test_snake(None, Vec3::Z, Vec3::X))
+            .id();
+        let (head, _) = advance(Vec3::Z, Vec3::X, 0.0, -0.5);
+        let enemy = test_snake(Some(0), head, tangent(head));
+        let bot = app.world_mut().spawn(enemy.clone()).id();
+        app.update();
+        assert!(app.world().get::<Snake>(player).is_some());
+        assert!(app.world().get::<DyingSnake>(bot).is_some());
+        assert_eq!(app.world().resource::<Scoreboard>().score, 10);
+        assert_eq!(app.world().resource::<Scoreboard>().hearts, 1);
+        // Replay the same life after restoring the old score. Score can be
+        // earned again, but the previously awarded heart cannot.
+        app.world_mut().entity_mut(bot).despawn();
+        app.world_mut().resource_mut::<Scoreboard>().score = 0;
+        app.world_mut().spawn(enemy);
+        app.update();
+        assert_eq!(app.world().resource::<Scoreboard>().score, 10);
+        assert_eq!(app.world().resource::<Scoreboard>().hearts, 1);
+    }
+
+    #[test]
     fn dead_bot_respawns_small_without_resetting_player() {
         let mut app = App::new();
         app.init_resource::<Scoreboard>()
+            .init_resource::<RewindHistory>()
+            .add_message::<crate::snake::hud::PickupCollected>()
             .init_resource::<NextState<GameState>>()
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
@@ -403,7 +492,8 @@ mod tests {
         app.update();
         assert!(app.world().get_entity(old_id).is_err());
         assert!(app.world().get_entity(player).is_ok());
-        assert_eq!(app.world().resource::<Scoreboard>().score, 7);
+        assert_eq!(app.world().resource::<Scoreboard>().score, 17);
+        assert_eq!(app.world().resource::<Scoreboard>().hearts, 1);
         let world = app.world_mut();
         let mut drops = world.query::<&Food>();
         assert!(drops.iter(world).any(|food| food.growth == 0.25));

@@ -1,11 +1,15 @@
 use bevy::prelude::*;
 
-use crate::snake::Scoreboard;
+use crate::snake::{
+    hud::{PickupCollected, PickupKind},
+    GameState, Scoreboard,
+};
 
 use super::{
     death::DyingSnake,
-    food::Food,
+    food::{Food, Heart, PickupId},
     planet::{direction_to, distance, GLOBE_RADIUS},
+    rewind::RewindHistory,
     Snake,
 };
 
@@ -105,8 +109,12 @@ fn segment_distance_squared(point: Vec3, a: Vec3, b: Vec3) -> f32 {
 pub fn check_collisions(
     mut commands: Commands,
     food: Query<(Entity, &Transform, &Food)>,
+    hearts: Query<(Entity, &Transform, &Heart, &PickupId)>,
     mut snakes: Query<(Entity, &mut Snake)>,
     mut scoreboard: ResMut<Scoreboard>,
+    mut history: ResMut<RewindHistory>,
+    mut next_state: ResMut<NextState<GameState>>,
+    mut collected: MessageWriter<PickupCollected>,
 ) {
     let bodies: Vec<_> = snakes.iter().map(|(e, s)| Body::new(e, &s)).collect();
     let dead: Vec<_> = bodies
@@ -120,6 +128,65 @@ pub fn check_collisions(
         })
         .map(|body| body.entity)
         .collect();
+
+    // A heart protects the player once. Switch state before destroying
+    // any world entities or awarding points on this fatal simulation tick.
+    if scoreboard.hearts > 0
+        && dead
+            .iter()
+            .any(|e| snakes.get(*e).is_ok_and(|(_, s)| s.bot.is_none()))
+        && history.begin()
+    {
+        scoreboard.hearts -= 1;
+        next_state.set(GameState::Rewinding);
+        return;
+    }
+
+    // Surviving players earn ten score apples and a heart when an enemy
+    // head hits their body. Replaying a bot life after a rewind can earn
+    // its score again, but its heart is only awarded once.
+    if let Some(player) = bodies.iter().find(|b| {
+        !dead.contains(&b.entity) && snakes.get(b.entity).is_ok_and(|(_, s)| s.bot.is_none())
+    }) {
+        for enemy in bodies
+            .iter()
+            .filter(|b| dead.contains(&b.entity) && player.hits(b.head, b.radius, false))
+        {
+            let Ok((_, s)) = snakes.get(enemy.entity) else {
+                continue;
+            };
+            if s.bot.is_none() {
+                continue;
+            }
+            scoreboard.score = scoreboard.score.saturating_add(10);
+            collected.write(PickupCollected {
+                world_position: enemy.head * GLOBE_RADIUS,
+                kind: PickupKind::Apple,
+            });
+            if history.rewarded_kills.insert(s.life_id) {
+                scoreboard.hearts = scoreboard.hearts.saturating_add(1);
+                collected.write(PickupCollected {
+                    world_position: enemy.head * GLOBE_RADIUS,
+                    kind: PickupKind::Heart,
+                });
+            }
+        }
+        // Bots cannot take a player's rare heart pickup.
+        for (entity, transform, heart, id) in &hearts {
+            if distance(player.head, transform.translation.normalize())
+                < player.radius + heart.radius
+            {
+                commands.entity(entity).despawn();
+                if history.claimed_hearts.insert(id.0) {
+                    scoreboard.hearts = scoreboard.hearts.saturating_add(1);
+                    collected.write(PickupCollected {
+                        world_position: transform.translation,
+                        kind: PickupKind::Heart,
+                    });
+                }
+            }
+        }
+    }
 
     for entity in &dead {
         let Ok((_, snake)) = snakes.get(*entity) else {
@@ -151,6 +218,10 @@ pub fn check_collisions(
                 snake.width = (snake.width + 0.00025).min(0.15);
                 if snake.bot.is_none() {
                     scoreboard.score = scoreboard.score.saturating_add(1);
+                    collected.write(PickupCollected {
+                        world_position: transform.translation,
+                        kind: PickupKind::Apple,
+                    });
                 }
             }
         }

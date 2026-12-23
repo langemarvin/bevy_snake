@@ -3,7 +3,7 @@ use bevy::{prelude::*, time::Virtual};
 use crate::snake::GameState;
 
 use super::{
-    food::{spawn_apple, Food, FoodAssets, PendingFood, MAX_TOTAL_FOOD},
+    food::{spawn_apple, Food, FoodAssets, Heart, PendingFood, MAX_TOTAL_FOOD},
     planet::{distance, orientation, tangent, GLOBE_RADIUS},
     render::update_snake_visual,
     Snake,
@@ -19,11 +19,19 @@ const MAX_DROPS_PER_SNAKE: usize = 24;
 #[derive(Component)]
 pub(crate) struct DyingSnake {
     pub(super) snake: Snake,
-    elapsed: f32,
-    spawned_drops: bool,
+    pub(super) elapsed: f32,
+    pub(super) spawned_drops: bool,
 }
 
 impl DyingSnake {
+    pub(super) fn with_progress(snake: Snake, elapsed: f32, spawned_drops: bool) -> Self {
+        Self {
+            snake,
+            elapsed,
+            spawned_drops,
+        }
+    }
+
     pub(super) fn new(snake: Snake) -> Self {
         Self {
             snake,
@@ -41,7 +49,7 @@ pub(super) fn animate_deaths(
     assets: Res<FoodAssets>,
     mut dying: Query<(Entity, &mut DyingSnake)>,
     mut params: ParamSet<(
-        Query<&Transform, Or<(With<Food>, With<PendingFood>)>>,
+        Query<&Transform, Or<(With<Food>, With<PendingFood>, With<Heart>)>>,
         Query<&mut Transform, Without<Snake>>,
     )>,
 ) {
