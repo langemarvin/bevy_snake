@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::{prelude::*, time::Real};
 
@@ -17,7 +17,7 @@ use super::{
 const SAMPLE_TICKS: usize = 3; // 60 Hz simulation -> 20 Hz snapshots.
 const SAMPLE_RATE: f32 = 20.0;
 const FRAME_COUNT: usize = 101; // 100 intervals = 5 seconds.
-const PLAYBACK_SPEED: f32 = 2.5;
+const PLAYBACK_SPEED: f32 = 4.0;
 
 #[derive(Clone, Debug)]
 pub(super) struct SnakeState {
@@ -135,6 +135,16 @@ type SnakeQuery<'w, 's> = Query<
     (Entity, Option<&'static Snake>, Option<&'static DyingSnake>),
     Or<(With<Snake>, With<DyingSnake>)>,
 >;
+type MutableSnakeQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Option<&'static mut Snake>,
+        Option<&'static mut DyingSnake>,
+    ),
+    Or<(With<Snake>, With<DyingSnake>)>,
+>;
 type PickupQuery<'w, 's> = Query<
     'w,
     's,
@@ -211,7 +221,7 @@ pub(super) fn play_rewind(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     assets: Res<FoodAssets>,
-    snakes: SnakeQuery,
+    mut snakes: MutableSnakeQuery,
     pickups: PickupQuery,
 ) {
     let Some(playback) = history.playback.as_mut() else {
@@ -221,7 +231,7 @@ pub(super) fn play_rewind(
     // remains paused; no bots move, food spawns or collisions occur.
     if playback.last_index.is_some() {
         playback.cursor =
-            (playback.cursor - time.delta_secs().min(0.1) * SAMPLE_RATE * PLAYBACK_SPEED).max(0.0);
+            (playback.cursor - time.delta_secs().min(0.25) * SAMPLE_RATE * PLAYBACK_SPEED).max(0.0);
     }
     let index = playback.cursor.floor() as usize;
     let finished = playback.cursor <= 0.0;
@@ -229,59 +239,110 @@ pub(super) fn play_rewind(
         return;
     }
     playback.last_index = Some(index);
-    let frame = history.frames[index].clone();
+    let frame = &history.frames[index];
 
-    // Reconcile snakes by slot. Reuse existing visual meshes/eyes when
-    // possible; resurrect a respawned or missing slot when necessary.
-    for (entity, snake, dying) in &snakes {
-        let current = snake
-            .or_else(|| dying.map(|d| &d.snake))
-            .expect("snake state");
-        if let Some(snapshot) = frame.snakes.iter().find(|s| s.bot == current.bot) {
-            let mut restored = current.clone();
-            snapshot.apply(&mut restored);
-            let mut entity = commands.entity(entity);
-            if let Some((elapsed, spawned_drops)) = snapshot.death {
-                entity.remove::<Snake>().insert(DyingSnake::with_progress(
-                    restored,
-                    elapsed,
-                    spawned_drops,
-                ));
-            } else {
-                entity.remove::<DyingSnake>().insert(restored);
-            }
-        } else {
+    // Update existing paths in place. Change components only when a snake
+    // transitions between living and dying, or when a slot is resurrected.
+    let mut existing = HashSet::new();
+    for (entity, snake, dying) in &mut snakes {
+        let role = snake
+            .as_deref()
+            .or_else(|| dying.as_deref().map(|d| &d.snake))
+            .expect("snake state")
+            .bot;
+        existing.insert(role);
+        let Some(snapshot) = frame.snakes.iter().find(|s| s.bot == role) else {
             commands.entity(entity).despawn();
+            continue;
+        };
+        match (snake, dying, snapshot.death) {
+            (Some(mut active), _, None) => snapshot.apply(&mut active),
+            (_, Some(mut d), Some((elapsed, spawned_drops))) => {
+                snapshot.apply(&mut d.snake);
+                d.elapsed = elapsed;
+                d.spawned_drops = spawned_drops;
+            }
+            (Some(active), _, Some((elapsed, spawned_drops))) => {
+                let mut restored = (*active).clone();
+                snapshot.apply(&mut restored);
+                commands
+                    .entity(entity)
+                    .remove::<Snake>()
+                    .insert(DyingSnake::with_progress(restored, elapsed, spawned_drops));
+            }
+            (_, Some(d), None) => {
+                let mut restored = d.snake.clone();
+                snapshot.apply(&mut restored);
+                commands
+                    .entity(entity)
+                    .remove::<DyingSnake>()
+                    .insert(restored);
+            }
+            _ => {}
         }
     }
     for snapshot in &frame.snakes {
-        let exists = snakes.iter().any(|(_, s, d)| {
-            s.or_else(|| d.map(|d| &d.snake))
-                .is_some_and(|s| s.bot == snapshot.bot)
-        });
-        if !exists {
+        if !existing.contains(&snapshot.bot) {
             spawn_snake_snapshot(&mut commands, &mut meshes, &mut materials, snapshot);
         }
     }
 
-    // Apples reappear or disappear as time runs backward. Consumed hearts
-    // stay consumed, so a rewind never manufactures another chance.
+    // Most pickups are unchanged across adjacent frames. Reconcile by ID
+    // and update transforms/components only if their values changed.
     let allowed = |p: &PickupState| {
         p.visual.kind != PickupKind::Heart || !history.claimed_hearts.contains(&p.id)
     };
-    for (entity, id, _, _, _, _, _) in &pickups {
-        if !frame.pickups.iter().any(|p| p.id == id.0 && allowed(p)) {
+    let desired: HashMap<u64, &PickupState> = frame
+        .pickups
+        .iter()
+        .filter(|p| allowed(p))
+        .map(|p| (p.id, p))
+        .collect();
+    let current: HashMap<u64, _> = pickups
+        .iter()
+        .map(|(e, id, visual, t, food, pending, heart)| {
+            (id.0, (e, visual, t, food, pending, heart))
+        })
+        .collect();
+
+    for (&id, &(entity, _, _, _, _, _)) in &current {
+        if !desired.contains_key(&id) {
             commands.entity(entity).despawn();
         }
     }
-    for pickup in frame.pickups.iter().filter(|p| allowed(p)) {
-        let current = pickups
-            .iter()
-            .find(|(_, id, _, _, _, _, _)| id.0 == pickup.id)
-            .map(|p| p.0);
-        let entity = current.unwrap_or_else(|| {
+    for (&id, pickup) in &desired {
+        if let Some(&(entity, visual, transform, food, pending, heart)) = current.get(&id) {
+            let mut entity = commands.entity(entity);
+            if *visual != pickup.visual {
+                entity.insert(pickup.visual);
+            }
+            if *transform != pickup.transform {
+                entity.insert(pickup.transform);
+            }
+            if food.copied() != pickup.food {
+                if let Some(food) = pickup.food {
+                    entity.insert(food);
+                } else {
+                    entity.remove::<Food>();
+                }
+            }
+            if pending.copied() != pickup.pending {
+                if let Some(pending) = pickup.pending {
+                    entity.insert(pending);
+                } else {
+                    entity.remove::<PendingFood>();
+                }
+            }
+            if heart.copied() != pickup.heart {
+                if let Some(heart) = pickup.heart {
+                    entity.insert(heart);
+                } else {
+                    entity.remove::<Heart>();
+                }
+            }
+        } else {
             let n = pickup.transform.translation.normalize();
-            match pickup.visual.kind {
+            let entity = match pickup.visual.kind {
                 PickupKind::Apple => spawn_apple(
                     &mut commands,
                     &assets,
@@ -297,20 +358,18 @@ pub(super) fn play_rewind(
                     pickup.visual.radius,
                     pickup.visual.angle,
                 ),
+            };
+            let mut entity = commands.entity(entity);
+            entity.insert((PickupId(pickup.id), pickup.visual, pickup.transform));
+            if let Some(food) = pickup.food {
+                entity.insert(food);
             }
-        });
-        let mut entity = commands.entity(entity);
-        entity
-            .insert((PickupId(pickup.id), pickup.visual, pickup.transform))
-            .remove::<(Food, PendingFood, Heart)>();
-        if let Some(food) = pickup.food {
-            entity.insert(food);
-        }
-        if let Some(pending) = pickup.pending {
-            entity.insert(pending);
-        }
-        if let Some(heart) = pickup.heart {
-            entity.insert(heart);
+            if let Some(pending) = pickup.pending {
+                entity.insert(pending);
+            }
+            if let Some(heart) = pickup.heart {
+                entity.insert(heart);
+            }
         }
     }
 
@@ -319,6 +378,7 @@ pub(super) fn play_rewind(
     scoreboard.score = frame.score;
 
     if finished {
+        let frame = frame.clone();
         history.frames.clear();
         history.frames.push_back(frame);
         history.ticks = 0;
@@ -348,6 +408,7 @@ mod tests {
     #[test]
     fn history_has_five_seconds_at_twenty_hertz() {
         assert_eq!((FRAME_COUNT - 1) as f32 / SAMPLE_RATE, 5.0);
+        assert_eq!(5.0 / PLAYBACK_SPEED, 1.25);
     }
 
     #[test]

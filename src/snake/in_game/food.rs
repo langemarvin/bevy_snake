@@ -15,7 +15,7 @@ use super::{
 const FOOD_COUNT: usize = 22;
 pub(super) const MAX_TOTAL_FOOD: usize = 80;
 
-#[derive(Debug, Clone, Copy, Component)]
+#[derive(Debug, Clone, Copy, PartialEq, Component)]
 pub(crate) struct Food {
     pub radius: f32,
     pub growth: f32,
@@ -23,7 +23,7 @@ pub(crate) struct Food {
 
 /// A corpse fragment pops up and settles into a smaller apple. It cannot
 /// be collected until the animation finishes.
-#[derive(Debug, Clone, Copy, Component)]
+#[derive(Debug, Clone, Copy, PartialEq, Component)]
 pub(crate) struct PendingFood {
     pub food: Food,
     pub elapsed: f32,
@@ -31,10 +31,10 @@ pub(crate) struct PendingFood {
     pub angle: f32,
 }
 
-#[derive(Debug, Clone, Copy, Component)]
+#[derive(Debug, Clone, Copy, PartialEq, Component)]
 pub(crate) struct PickupId(pub u64);
 
-#[derive(Debug, Clone, Copy, Component)]
+#[derive(Debug, Clone, Copy, PartialEq, Component)]
 pub(crate) struct PickupVisual {
     pub kind: PickupKind,
     pub radius: f32,
@@ -42,7 +42,7 @@ pub(crate) struct PickupVisual {
     pub angle: f32,
 }
 
-#[derive(Debug, Clone, Copy, Component)]
+#[derive(Debug, Clone, Copy, PartialEq, Component)]
 pub(crate) struct Heart {
     pub radius: f32,
 }

@@ -28,6 +28,11 @@ pub struct Scoreboard {
     pub(crate) score: u32,
     pub(crate) hearts: u32,
 }
+impl Scoreboard {
+    pub(crate) fn final_score(&self) -> u32 {
+        self.score.saturating_add(self.hearts.saturating_mul(10))
+    }
+}
 
 pub fn setup(mut commands: Commands) {
     // Close overhead view; the camera follows the head and gradually
@@ -137,6 +142,19 @@ fn spawn_game_camera(commands: &mut Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_score_counts_only_remaining_hearts() {
+        let mut score = Scoreboard {
+            score: 23,
+            hearts: 2,
+        };
+        assert_eq!(score.final_score(), 43);
+        score.hearts -= 1;
+        assert_eq!(score.final_score(), 33);
+        score.hearts = 0;
+        assert_eq!(score.final_score(), 23);
+    }
 
     #[test]
     fn hud_and_bloom_share_one_native_camera() {

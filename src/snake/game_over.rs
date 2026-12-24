@@ -41,7 +41,7 @@ fn setup(mut commands: Commands, scoreboard: Res<Scoreboard>, asset_server: Res<
                 color.clone(),
             ));
             parent.spawn((
-                TextSpan::new(format!("{}\n", scoreboard.score)),
+                TextSpan::new(format!("{}\n", scoreboard.final_score())),
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(70.0),
