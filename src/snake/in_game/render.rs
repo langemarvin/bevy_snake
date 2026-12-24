@@ -9,9 +9,10 @@ use bevy::{
 
 use super::{
     death::DyingSnake,
+    digestion::{body_radius, DigestingFruit},
     planet::{
-        color, orientation, random_normal, sun_near_plane_opacity, tangent, CelestialRole,
-        OrbitClock, GLOBE_RADIUS, MOON_RADIUS, SUN_RADIUS,
+        orientation, random_normal, sun_near_plane_opacity, tangent, CelestialRole, OrbitClock,
+        Terrain, GLOBE_RADIUS, MOON_RADIUS, SUN_RADIUS,
     },
     Snake, SnakeElement,
 };
@@ -23,23 +24,25 @@ pub fn spawn_planet(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    terrain: Res<Terrain>,
 ) {
-    // Smooth closed grassy terrain with color baked into the sphere.
-    let surface = meshes.add(planet_mesh());
-    let terrain = materials.add(StandardMaterial {
+    // Seamless relief with proper slope normals and baked meadow colors.
+    let surface = meshes.add(planet_mesh(&terrain));
+    let ground_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.86,
         ..default()
     });
     commands.spawn((
         Mesh3d(surface),
-        MeshMaterial3d(terrain),
+        MeshMaterial3d(ground_material),
+        TerrainMesh::Ground,
         Transform::default(),
     ));
 
     // Fine, flat detail marks sit on the curvature rather than creating
     // sharp blades jutting out at the horizon.
-    let grass = meshes.add(grass_mesh());
+    let grass = meshes.add(grass_mesh(&terrain));
     let blades = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 1.0,
@@ -50,6 +53,7 @@ pub fn spawn_planet(
     commands.spawn((
         Mesh3d(grass),
         MeshMaterial3d(blades),
+        TerrainMesh::Grass,
         Transform::default(),
         bevy::light::NotShadowCaster,
     ));
@@ -92,7 +96,7 @@ pub fn spawn_planet(
                 bevy::light::NotShadowCaster,
             ));
         });
-    let moon = meshes.add(sphere_mesh(MOON_RADIUS, 40, 80, moon_color));
+    let moon = meshes.add(sphere_mesh(64, 128, moon_color, moon_surface));
     let moon_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.96,
@@ -116,11 +120,45 @@ pub(super) struct Sun {
     applied_opacity: f32,
 }
 
-fn planet_mesh() -> Mesh {
-    sphere_mesh(GLOBE_RADIUS, 96, 192, color)
+#[derive(Component)]
+pub(super) enum TerrainMesh {
+    Ground,
+    Grass,
 }
 
-fn sphere_mesh(radius: f32, lat: usize, lon: usize, tint: impl Fn(Vec3) -> [f32; 4]) -> Mesh {
+pub(super) fn regenerate_terrain(
+    terrain: &Terrain,
+    meshes: &mut Assets<Mesh>,
+    objects: &Query<(&TerrainMesh, &Mesh3d)>,
+) {
+    for (kind, mesh) in objects {
+        if let Some(mut asset) = meshes.get_mut(&mesh.0) {
+            *asset = match kind {
+                TerrainMesh::Ground => planet_mesh(terrain),
+                TerrainMesh::Grass => grass_mesh(terrain),
+            };
+        }
+    }
+}
+
+fn planet_mesh(terrain: &Terrain) -> Mesh {
+    sphere_mesh(
+        128,
+        256,
+        |n| terrain.color(n),
+        |n| {
+            let (p, up, _) = terrain.frame(n, tangent(n));
+            (p, up)
+        },
+    )
+}
+
+fn sphere_mesh(
+    lat: usize,
+    lon: usize,
+    tint: impl Fn(Vec3) -> [f32; 4],
+    surface: impl Fn(Vec3) -> (Vec3, Vec3),
+) -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
@@ -134,8 +172,9 @@ fn sphere_mesh(radius: f32, lat: usize, lon: usize, tint: impl Fn(Vec3) -> [f32;
                 theta.cos(),
                 theta.sin() * phi.sin(),
             );
-            positions.push((n * radius).to_array());
-            normals.push(n.to_array());
+            let (position, normal) = surface(n);
+            positions.push(position.to_array());
+            normals.push(normal.to_array());
             colors.push(tint(n));
             if row < lat && col < lon {
                 let a = (row * (lon + 1) + col) as u32;
@@ -151,18 +190,47 @@ fn sphere_mesh(radius: f32, lat: usize, lon: usize, tint: impl Fn(Vec3) -> [f32;
         .with_inserted_indices(Indices::U32(indices))
 }
 
-// Procedural gray lunar maria and craters, on a true 3D sphere.
-fn moon_color(n: Vec3) -> [f32; 4] {
-    let details = (n.x * 17.0 + n.z * 9.0).sin() * (n.y * 22.0 - n.z * 13.0).cos();
-    let mut shade = 0.29 + details * 0.055;
-    for (center, radius) in [
+// Subtle geometric craters and raised rims on the moon, not just color.
+fn moon_height(n: Vec3) -> f32 {
+    let mut height = 0.003 * (n.x * 17.0 + n.z * 9.0).sin() * (n.y * 22.0 - n.z * 13.0).cos();
+    for (center, radius) in moon_craters() {
+        let d = n.dot(center.normalize()).clamp(-1.0, 1.0).acos() / radius;
+        if d < 1.0 {
+            height -= 0.017 * (1.0 - d * d).powi(2);
+        }
+        let rim = ((d - 1.0) / 0.20).abs();
+        if rim < 1.0 {
+            height += 0.008 * (1.0 - rim * rim).powi(2);
+        }
+    }
+    height
+}
+
+fn moon_surface(n: Vec3) -> (Vec3, Vec3) {
+    let point = |n: Vec3| n * (MOON_RADIUS + moon_height(n));
+    let x = tangent(n);
+    let y = n.cross(x);
+    let dx = point((n + x * 0.001).normalize()) - point((n - x * 0.001).normalize());
+    let dy = point((n + y * 0.001).normalize()) - point((n - y * 0.001).normalize());
+    (point(n), dx.cross(dy).normalize())
+}
+
+fn moon_craters() -> [(Vec3, f32); 6] {
+    [
         (Vec3::new(0.40, 0.63, 0.66), 0.23),
         (Vec3::new(-0.74, 0.14, 0.66), 0.31),
         (Vec3::new(0.20, -0.75, 0.63), 0.16),
         (Vec3::new(-0.31, -0.51, -0.80), 0.26),
         (Vec3::new(0.71, 0.10, -0.69), 0.32),
         (Vec3::new(0.08, 0.93, -0.29), 0.19),
-    ] {
+    ]
+}
+
+// Procedural gray lunar maria and craters, on a true 3D sphere.
+fn moon_color(n: Vec3) -> [f32; 4] {
+    let details = (n.x * 17.0 + n.z * 9.0).sin() * (n.y * 22.0 - n.z * 13.0).cos();
+    let mut shade = 0.29 + details * 0.055;
+    for (center, radius) in moon_craters() {
         let d = n.dot(center.normalize()).clamp(-1.0, 1.0).acos();
         if d < radius {
             shade -= 0.085 * (1.0 - d / radius);
@@ -193,14 +261,14 @@ pub(super) fn update_celestial(
     }
 }
 
-fn grass_mesh() -> Mesh {
+fn grass_mesh(terrain: &Terrain) -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
     // Seeded irregular clusters, rather than a Fibonacci/grid pattern.
     // The short blades cluster together into tufts of varying size;
     // tips rise only slightly, leaving the globe's outline smooth.
-    let mut rng = StdRng::seed_from_u64(0x6a2a551);
+    let mut rng = StdRng::seed_from_u64(terrain.seed ^ 0x6a2a551);
     for _ in 0..1150 {
         let center = random_normal(&mut rng);
         let x = tangent(center);
@@ -223,8 +291,9 @@ fn grass_mesh() -> Mesh {
                 (across * width - along * length * 0.3, 0.0025, false),
             ] {
                 let v = (n * GLOBE_RADIUS + offset).normalize();
-                positions.push((v * (GLOBE_RADIUS + elevation)).to_array());
-                normals.push(v.to_array());
+                let (p, up, _) = terrain.frame(v, tangent(v));
+                positions.push((p + v * elevation).to_array());
+                normals.push(up.to_array());
                 let bright = if tip { 0.034 } else { 0.0 };
                 colors.push([
                     0.041 + shade + bright,
@@ -262,6 +331,7 @@ pub(super) fn follow_player(
     dying: Query<&DyingSnake>,
     time: Res<Time<Real>>,
     orbit: Res<OrbitClock>,
+    terrain: Res<Terrain>,
     state: Res<State<crate::snake::GameState>>,
     mut rig: Local<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
@@ -321,8 +391,9 @@ pub(super) fn follow_player(
     rig.up = up;
     // Lean back about 30 degrees from the zenith, looking slightly ahead
     // of the head. This reveals the globe's curvature and the road ahead.
-    let target = normal * GLOBE_RADIUS + up * 0.18;
-    let eye = normal * (GLOBE_RADIUS + 3.1) - up * 1.8;
+    let ground = terrain.radius(normal);
+    let target = normal * ground + up * 0.18;
+    let eye = normal * (ground + 3.1) - up * 1.8;
     **camera = Transform::from_translation(eye).looking_at(target, up);
     // The star's fixed orbit lies beyond every possible camera position.
     // It can never enter between the camera and planet. Let normal depth
@@ -355,16 +426,18 @@ pub(super) fn follow_player(
 pub fn update_meshes(
     mut meshes: ResMut<Assets<Mesh>>,
     snakes: Query<&Snake>,
+    terrain: Res<Terrain>,
     mut transforms: Query<&mut Transform, Without<Snake>>,
 ) {
     for snake in &snakes {
-        update_snake_visual(snake, snake.width, &mut meshes, &mut transforms);
+        update_snake_visual(snake, snake.width, &terrain, &mut meshes, &mut transforms);
     }
 }
 
 pub(super) fn update_snake_visual(
     snake: &Snake,
     radius: f32,
+    terrain: &Terrain,
     meshes: &mut Assets<Mesh>,
     transforms: &mut Query<&mut Transform, Without<Snake>>,
 ) {
@@ -377,19 +450,20 @@ pub(super) fn update_snake_visual(
     let Some(last) = snake.elements.last() else {
         return;
     };
-    let (tail, _) = first.pos(0.0);
+    let (tail, tail_direction) = first.pos(0.0);
     let (head, direction) = last.pos(last.length);
-    let center_radius = GLOBE_RADIUS + radius + 0.006;
+    let (tail_ground, tail_up, _) = terrain.frame(tail, tail_direction);
+    let (head_ground, head_up, head_forward) = terrain.frame(head, direction);
     if let Ok(mut tail_transform) = transforms.get_mut(snake.tail_visual) {
-        *tail_transform =
-            Transform::from_translation(tail * center_radius).with_scale(Vec3::splat(radius));
+        *tail_transform = Transform::from_translation(tail_ground + tail_up * (radius + 0.012))
+            .with_scale(Vec3::splat(radius));
     }
     if let Ok(mut head_transform) = transforms.get_mut(snake.head_visual) {
-        *head_transform = Transform::from_translation(head * center_radius)
-            .with_rotation(orientation(head, direction))
+        *head_transform = Transform::from_translation(head_ground + head_up * (radius + 0.012))
+            .with_rotation(orientation(head_up, head_forward))
             .with_scale(Vec3::new(1.26, 1.13, 1.08) * radius);
     }
-    let tube = build_tube(&snake.elements, radius);
+    let tube = build_tube(&snake.elements, radius, terrain, &snake.digesting);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, tube.positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, tube.normals);
     mesh.insert_indices(Indices::U32(tube.indices));
@@ -404,19 +478,27 @@ struct Tube {
 
 /// Sweep a tube over the curved surface. Even zero-curvature segments
 /// need subdivision, since a great circle is curved in world space.
-fn build_tube(elements: &[SnakeElement], radius: f32) -> Tube {
+fn build_tube(
+    elements: &[SnakeElement],
+    radius: f32,
+    terrain: &Terrain,
+    digesting: &[DigestingFruit],
+) -> Tube {
     let mut tube = Tube::default();
     let Some(first) = elements.first() else {
         return tube;
     };
-    let mut ring = |(surface, direction): (Vec3, Vec3)| {
+    let length: f32 = elements.iter().map(|e| e.length).sum();
+    let mut ring = |(surface, direction): (Vec3, Vec3), from_tail: f32| {
         let base = tube.positions.len() as u32;
-        let center = surface * (GLOBE_RADIUS + radius + 0.006);
-        let sideways = surface.cross(direction);
+        let r = body_radius(radius, (length - from_tail).max(0.0), length, digesting);
+        let (ground, up, forward) = terrain.frame(surface, direction);
+        let center = ground + up * (r + 0.012);
+        let sideways = up.cross(forward);
         for side in 0..RING_SIDES {
             let angle = TAU * side as f32 / RING_SIDES as f32;
-            let normal = sideways * angle.cos() + surface * angle.sin();
-            tube.positions.push((center + radius * normal).to_array());
+            let normal = sideways * angle.cos() + up * angle.sin();
+            tube.positions.push((center + r * normal).to_array());
             tube.normals.push(normal.to_array());
             if base > 0 {
                 let current = base + side as u32;
@@ -433,15 +515,18 @@ fn build_tube(elements: &[SnakeElement], radius: f32) -> Tube {
             }
         }
     };
-    ring(first.pos(0.0));
+    ring(first.pos(0.0), 0.0);
+    let mut from_tail = 0.0;
     for element in elements {
         if element.length <= f32::EPSILON {
             continue;
         }
         let steps = (element.length / CURVE_STEP).ceil() as usize;
         for step in 1..=steps {
-            ring(element.pos(element.length * step as f32 / steps as f32));
+            let offset = element.length * step as f32 / steps as f32;
+            ring(element.pos(offset), from_tail + offset);
         }
+        from_tail += element.length;
     }
     tube
 }
@@ -451,12 +536,13 @@ mod tests {
     use super::*;
     #[test]
     fn great_circle_tube_stays_above_surface_and_faces_outward() {
-        let tube = build_tube(&[element(0.0)], 0.05);
+        let terrain = Terrain::from_seed(12);
+        let tube = build_tube(&[element(0.0)], 0.05, &terrain, &[]);
         assert!(tube.positions.len() > 2 * RING_SIDES);
-        assert!(tube
-            .positions
-            .iter()
-            .all(|p| Vec3::from_array(*p).length() > GLOBE_RADIUS));
+        assert!(tube.positions.iter().all(|p| {
+            let p = Vec3::from_array(*p);
+            p.length() > terrain.radius(p.normalize()) - 0.001
+        }));
         for triangle in tube.indices.chunks_exact(3) {
             let [a, b, c] = [triangle[0], triangle[1], triangle[2]]
                 .map(|i| Vec3::from_array(tube.positions[i as usize]));
@@ -467,11 +553,39 @@ mod tests {
     #[test]
     fn curved_tube_reaches_the_gameplay_head() {
         let element = element(1.0);
-        let (head, _) = element.pos(element.length);
-        let tube = build_tube(&[element], 0.05);
+        let (head, direction) = element.pos(element.length);
+        let terrain = Terrain::from_seed(12);
+        let tube = build_tube(&[element], 0.05, &terrain, &[]);
         let ring = &tube.positions[tube.positions.len() - RING_SIDES..];
         let center = ring.iter().copied().map(Vec3::from_array).sum::<Vec3>() / RING_SIDES as f32;
-        assert!(center.distance(head * (GLOBE_RADIUS + 0.056)) < 0.00001);
+        let (ground, up, _) = terrain.frame(head, direction);
+        assert!(center.distance(ground + up * 0.062) < 0.00001);
+    }
+    #[test]
+    fn digestion_creates_a_real_local_mesh_bulge() {
+        let terrain = Terrain::from_seed(12);
+        let fruit = DigestingFruit {
+            distance_from_head: 0.5,
+            growth: 0.65,
+            radius: 0.09,
+        };
+        let plain = build_tube(&[element(0.3)], 0.05, &terrain, &[]);
+        let bulged = build_tube(&[element(0.3)], 0.05, &terrain, &[fruit]);
+        let ring_radius = |ring: &[[f32; 3]]| {
+            Vec3::from_array(ring[0]).distance(Vec3::from_array(ring[RING_SIDES / 2])) * 0.5
+        };
+        let radius = bulged
+            .positions
+            .chunks_exact(RING_SIDES)
+            .map(ring_radius)
+            .fold(0.0, f32::max);
+        assert!(radius > 0.075);
+        assert!(
+            (ring_radius(&bulged.positions[..RING_SIDES])
+                - ring_radius(&plain.positions[..RING_SIDES]))
+            .abs()
+                < 0.00001
+        );
     }
     fn element(curvature: f32) -> SnakeElement {
         SnakeElement {

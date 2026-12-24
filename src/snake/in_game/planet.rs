@@ -3,6 +3,82 @@ use rand::Rng;
 
 pub(crate) const GLOBE_RADIUS: f32 = 2.2;
 
+// Continuous, deterministic relief on the unit sphere: broad hills plus
+// smaller ridges, with no latitude/longitude seams. The gradient gives the
+// actual ground normal, so terrain shading and crawling agree.
+const TERRAIN_WAVES: [(Vec3, f32, f32); 4] = [
+    (Vec3::new(4.1, 2.8, -3.2), 0.7, 0.095),
+    (Vec3::new(-7.3, 5.2, 4.1), 2.1, 0.052),
+    (Vec3::new(11.0, -8.2, 6.7), 1.4, 0.023),
+    (Vec3::new(-15.3, -9.1, 12.6), 0.2, 0.010),
+];
+
+#[derive(Resource, Clone, Debug)]
+pub(super) struct Terrain {
+    pub seed: u64,
+    phases: [f32; 4],
+    rotation: Quat,
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        Self::from_seed(0x6a2a551)
+    }
+}
+
+impl Terrain {
+    pub fn from_seed(seed: u64) -> Self {
+        use rand::{rngs::StdRng, SeedableRng};
+        let mut rng = StdRng::seed_from_u64(seed);
+        Self {
+            seed,
+            phases: std::array::from_fn(|_| rng.gen_range(0.0..std::f32::consts::TAU)),
+            rotation: Quat::from_axis_angle(
+                random_normal(&mut rng),
+                rng.gen_range(0.0..std::f32::consts::TAU),
+            ),
+        }
+    }
+
+    fn height_gradient(&self, n: Vec3) -> (f32, Vec3) {
+        let mut height = 0.015;
+        let mut gradient = Vec3::ZERO;
+        for (i, (frequency, phase, amplitude)) in TERRAIN_WAVES.into_iter().enumerate() {
+            let frequency = self.rotation * frequency;
+            let angle = frequency.dot(n) + phase + self.phases[i];
+            height += amplitude * angle.sin();
+            gradient += frequency * (amplitude * angle.cos());
+        }
+        (height, gradient - n * gradient.dot(n))
+    }
+
+    pub fn radius(&self, n: Vec3) -> f32 {
+        GLOBE_RADIUS + self.height_gradient(n).0
+    }
+
+    pub fn frame(&self, n: Vec3, direction: Vec3) -> (Vec3, Vec3, Vec3) {
+        let (height, gradient) = self.height_gradient(n);
+        let r = GLOBE_RADIUS + height;
+        let surface = n * r;
+        let ground_normal = (n * r - gradient).normalize();
+        let forward = (direction * r + n * gradient.dot(direction)).normalize();
+        (surface, ground_normal, forward)
+    }
+
+    pub fn orientation(&self, n: Vec3, forward: Vec3) -> Quat {
+        let (_, ground_normal, along) = self.frame(n, forward);
+        orientation(ground_normal, along)
+    }
+
+    pub fn color(&self, normal: Vec3) -> [f32; 4] {
+        let mut c = color(normal);
+        let elevation = self.height_gradient(normal).0;
+        c[0] += elevation * 0.13;
+        c[1] += elevation * 0.18;
+        c
+    }
+}
+
 // Initial solar axis and orbital distances for the miniature system.
 // The sun is inertially fixed; the Earth and moon are in circular orbits.
 pub(crate) const SUN_DIRECTION: Vec3 = Vec3::new(-0.88, 0.42, 0.20);
@@ -134,6 +210,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn relief_is_bounded_and_normals_follow_surface() {
+        let terrain = Terrain::from_seed(42);
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for row in 0..=40 {
+            let theta = std::f32::consts::PI * row as f32 / 40.0;
+            for col in 0..80 {
+                let phi = std::f32::consts::TAU * col as f32 / 80.0;
+                let n = Vec3::new(
+                    theta.sin() * phi.cos(),
+                    theta.cos(),
+                    theta.sin() * phi.sin(),
+                );
+                let (p, up, forward) = terrain.frame(n, tangent(n));
+                let r = p.length();
+                min = min.min(r);
+                max = max.max(r);
+                assert!(up.is_finite() && forward.is_finite());
+                assert!(up.dot(forward).abs() < 0.0001);
+                assert!(up.dot(n) > 0.85);
+                assert!((r - GLOBE_RADIUS).abs() < 0.20);
+            }
+        }
+        assert!(max - min > 0.20);
+        let again = Terrain::from_seed(42);
+        let other = Terrain::from_seed(43);
+        assert_eq!(terrain.radius(Vec3::Z), again.radius(Vec3::Z));
+        assert!((terrain.radius(Vec3::Z) - other.radius(Vec3::Z)).abs() > 0.0001);
+    }
+
+    #[test]
     fn great_circle_returns_to_start_without_a_border() {
         let (p, t) = advance(Vec3::Z, Vec3::X, 0.0, std::f32::consts::TAU * GLOBE_RADIUS);
         assert!(p.distance(Vec3::Z) < 0.00001);
@@ -182,7 +289,7 @@ mod tests {
 
     #[test]
     fn sun_orbit_is_beyond_the_entire_camera_orbit() {
-        let camera_distance = ((GLOBE_RADIUS + 3.1).powi(2) + 1.8_f32.powi(2)).sqrt();
+        let camera_distance = ((GLOBE_RADIUS + 0.20 + 3.1).powi(2) + 1.8_f32.powi(2)).sqrt();
         assert!(SUN_DISTANCE - SUN_RADIUS * 1.4 > camera_distance);
         assert!(MOON_DISTANCE - MOON_RADIUS > camera_distance);
         assert_eq!(sun_near_plane_opacity(-1.0), 0.0);

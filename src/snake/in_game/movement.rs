@@ -70,6 +70,7 @@ pub fn move_snakes(
             (curvature, speed_multiplier)
         };
         let movement = speed_multiplier * snake.speed * time.delta_secs();
+        snake.advance_digestion(dt);
         // Adjust head
         if let Some(head) = snake.elements.last_mut() {
             if head.curvature == curvature {

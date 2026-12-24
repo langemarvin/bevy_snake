@@ -214,8 +214,7 @@ pub fn check_collisions(
         if let Some(winner) = winner {
             if let Ok((_, mut snake)) = snakes.get_mut(winner.entity) {
                 commands.entity(entity).despawn();
-                snake.change_length += fruit.growth;
-                snake.width = (snake.width + 0.00025).min(0.15);
+                snake.swallow(*fruit);
                 if snake.bot.is_none() {
                     scoreboard.score = scoreboard.score.saturating_add(1);
                     collected.write(PickupCollected {

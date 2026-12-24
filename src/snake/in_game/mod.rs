@@ -1,6 +1,7 @@
 mod ai;
 mod collision;
 mod death;
+mod digestion;
 mod food;
 mod movement;
 pub(super) mod planet;
@@ -37,8 +38,12 @@ impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RewindHistory>()
             .init_resource::<HeartClock>()
-            .init_resource::<planet::OrbitClock>();
-        app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
+            .init_resource::<planet::OrbitClock>()
+            .init_resource::<planet::Terrain>();
+        app.add_systems(
+            OnEnter(GameState::InGame),
+            (try_setup, unpause_time).chain(),
+        );
         app.add_systems(OnExit(GameState::InGame), pause_time);
         app.add_systems(Startup, (render::spawn_planet, setup_food_assets));
         app.add_systems(
@@ -103,6 +108,7 @@ pub struct Snake {
     pub(self) speed: f32,
     pub(self) width: f32,
     pub(self) change_length: f32,
+    pub(self) digesting: Vec<digestion::DigestingFruit>,
 }
 
 #[derive(Debug, Clone)]
@@ -136,6 +142,8 @@ fn try_setup(
     mut history: ResMut<RewindHistory>,
     mut heart_clock: ResMut<HeartClock>,
     mut orbit: ResMut<planet::OrbitClock>,
+    mut terrain: ResMut<planet::Terrain>,
+    terrain_meshes: Query<(&render::TerrainMesh, &Mesh3d)>,
     entity_query: Query<(), Or<(With<Snake>, With<DyingSnake>)>>,
 ) {
     if entity_query.iter().next().is_some() {
@@ -147,6 +155,8 @@ fn try_setup(
     history.reset();
     *heart_clock = HeartClock::default();
     *orbit = planet::OrbitClock::default();
+    *terrain = planet::Terrain::from_seed(rand::thread_rng().gen());
+    render::regenerate_terrain(&terrain, &mut meshes, &terrain_meshes);
 
     spawn_snake(
         &mut commands,
@@ -328,6 +338,7 @@ fn spawn_snake_snapshot(
         speed: state.speed,
         width: state.width,
         change_length: state.change_length,
+        digesting: state.digesting.clone(),
     };
     if let Some((elapsed, spawned_drops)) = state.death {
         entity.insert(DyingSnake::with_progress(snake, elapsed, spawned_drops));
@@ -396,6 +407,7 @@ mod tests {
         for _ in 0..6 {
             app.update();
         }
+        let round_seed = app.world().resource::<planet::Terrain>().seed;
         let player = {
             let world = app.world_mut();
             let mut query = world.query::<(Entity, &Snake)>();
@@ -439,6 +451,7 @@ mod tests {
         assert!(!app.world().resource::<Time<Virtual>>().is_paused());
         assert!(!app.world().resource::<RewindHistory>().rewinding());
         assert!(app.world().resource::<planet::OrbitClock>().elapsed <= before);
+        assert_eq!(app.world().resource::<planet::Terrain>().seed, round_seed);
         assert!(app.world().get::<Snake>(player).is_some());
         // The next actual simulation tick advances again.
         let restored = app.world().resource::<planet::OrbitClock>().elapsed;
@@ -447,6 +460,31 @@ mod tests {
         }
         assert!(app.world().resource::<planet::OrbitClock>().elapsed > restored);
         assert!(app.world().get::<Snake>(player).is_some());
+        // Pause/resume uses the same generation. Only a genuinely new round
+        // regenerates the mesh and chooses a new terrain seed.
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Pause);
+        app.update();
+        assert_eq!(app.world().resource::<planet::Terrain>().seed, round_seed);
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::InGame);
+        app.update();
+        assert_eq!(app.world().resource::<planet::Terrain>().seed, round_seed);
+        assert!(app.world().get::<Snake>(player).is_some());
+
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Pause);
+        app.update();
+        app.world_mut().run_system_once(teardown).unwrap();
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::InGame);
+        app.update();
+        assert_ne!(app.world().resource::<planet::Terrain>().seed, round_seed);
     }
 
     fn test_snake(bot: Option<usize>, head: Vec3, direction: Vec3) -> Snake {
@@ -472,6 +510,7 @@ mod tests {
             speed: 1.25,
             width: BOT_WIDTH,
             change_length: 0.0,
+            digesting: Vec::new(),
         }
     }
 
@@ -483,6 +522,29 @@ mod tests {
             .init_resource::<NextState<GameState>>()
             .add_systems(Update, check_collisions);
         app
+    }
+
+    #[test]
+    fn swallowed_food_only_becomes_growth_at_tail() {
+        let mut snake = test_snake(None, Vec3::Z, Vec3::X);
+        let fruit = Food {
+            radius: 0.09,
+            growth: 0.65,
+        };
+        snake.swallow(fruit);
+        snake.advance_digestion(0.20);
+        assert_eq!(snake.change_length, 0.0);
+        assert!(snake.digesting[0].distance_from_head > 0.0);
+        snake.swallow(Food {
+            growth: 0.25,
+            ..fruit
+        });
+        snake.advance_digestion(0.30);
+        assert_eq!(snake.change_length, 0.65);
+        assert_eq!(snake.digesting.len(), 1);
+        snake.advance_digestion(0.20);
+        assert!((snake.change_length - 0.90).abs() < 0.0001);
+        assert!(snake.digesting.is_empty());
     }
 
     #[test]
@@ -504,7 +566,9 @@ mod tests {
             .id();
         app.update();
         assert!(app.world().get_entity(apple).is_err());
-        assert_eq!(app.world().get::<Snake>(bot).unwrap().change_length, 0.65);
+        let snake = app.world().get::<Snake>(bot).unwrap();
+        assert_eq!(snake.change_length, 0.0);
+        assert_eq!(snake.digesting[0].growth, 0.65);
         assert_eq!(app.world().resource::<Scoreboard>().score, 0);
     }
 
@@ -525,7 +589,7 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Scoreboard>().score, 1);
         assert_eq!(
-            app.world().get::<Snake>(player).unwrap().change_length,
+            app.world().get::<Snake>(player).unwrap().digesting[0].growth,
             0.65
         );
     }
@@ -566,6 +630,7 @@ mod tests {
             .init_resource::<Assets<StandardMaterial>>()
             .init_resource::<Time<Fixed>>()
             .init_resource::<planet::OrbitClock>()
+            .init_resource::<planet::Terrain>()
             .add_systems(Startup, setup_food_assets)
             .add_systems(
                 Update,
@@ -617,6 +682,7 @@ mod tests {
         assert_eq!(bot.width, BOT_WIDTH);
         assert_eq!(bot.elements[0].length, BOT_LENGTH);
         assert_eq!(bot.change_length, 0.0);
+        assert!(bot.digesting.is_empty());
     }
 
     #[test]
@@ -678,8 +744,11 @@ mod tests {
             Transform::from_translation(Vec3::Z * planet::GLOBE_RADIUS),
         ));
         app.update();
-        let combined = app.world().get::<Snake>(a).unwrap().change_length
-            + app.world().get::<Snake>(b).unwrap().change_length;
+        let combined: f32 = [a, b]
+            .iter()
+            .flat_map(|e| app.world().get::<Snake>(*e).unwrap().digesting.iter())
+            .map(|f| f.growth)
+            .sum();
         assert_eq!(combined, 0.65);
     }
 }

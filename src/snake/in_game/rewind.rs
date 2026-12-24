@@ -6,11 +6,12 @@ use crate::snake::{hud::PickupKind, GameState, Scoreboard};
 
 use super::{
     death::DyingSnake,
+    digestion::DigestingFruit,
     food::{
-        spawn_apple, spawn_heart, Food, FoodAssets, Heart, HeartClock, PendingFood, PickupId,
+        spawn_fruit, spawn_heart, Food, FoodAssets, Heart, HeartClock, PendingFood, PickupId,
         PickupVisual,
     },
-    planet::OrbitClock,
+    planet::{OrbitClock, Terrain},
     render::update_snake_visual,
     spawn_snake_snapshot, Snake, SnakeElement, BOT_LENGTH, BOT_WIDTH,
 };
@@ -32,6 +33,7 @@ pub(super) struct SnakeState {
     pub speed: f32,
     pub width: f32,
     pub change_length: f32,
+    pub digesting: Vec<DigestingFruit>,
     pub bot_curvature: f32,
     pub bot_rethink: f32,
     pub death: Option<(f32, bool)>,
@@ -53,6 +55,7 @@ impl SnakeState {
             speed: if bot.is_some() { 1.25 } else { 1.5 },
             width: BOT_WIDTH,
             change_length: 0.0,
+            digesting: Vec::new(),
             bot_curvature: 0.0,
             bot_rethink: 0.0,
             death: None,
@@ -67,6 +70,7 @@ impl SnakeState {
             speed: snake.speed,
             width: snake.width,
             change_length: snake.change_length,
+            digesting: snake.digesting.clone(),
             bot_curvature: snake.bot_curvature,
             bot_rethink: snake.bot_rethink,
             death,
@@ -79,6 +83,7 @@ impl SnakeState {
         snake.speed = self.speed;
         snake.width = self.width;
         snake.change_length = self.change_length;
+        snake.digesting.clone_from(&self.digesting);
         snake.bot_curvature = self.bot_curvature;
         snake.bot_rethink = self.bot_rethink;
     }
@@ -233,6 +238,7 @@ pub(super) fn play_rewind(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     assets: Res<FoodAssets>,
+    terrain: Res<Terrain>,
     mut snakes: MutableSnakeQuery,
     pickups: PickupQuery,
 ) {
@@ -357,9 +363,10 @@ pub(super) fn play_rewind(
         } else {
             let n = pickup.transform.translation.normalize();
             let entity = match pickup.visual.kind {
-                PickupKind::Apple => spawn_apple(
+                PickupKind::Apple => spawn_fruit(
                     &mut commands,
                     &assets,
+                    &terrain,
                     n,
                     pickup.visual.radius,
                     pickup.visual.variant,
@@ -368,6 +375,7 @@ pub(super) fn play_rewind(
                 PickupKind::Heart => spawn_heart(
                     &mut commands,
                     &assets,
+                    &terrain,
                     n,
                     pickup.visual.radius,
                     pickup.visual.angle,
@@ -414,13 +422,14 @@ pub(super) fn play_rewind(
 // death animation or generating additional food during rewind.
 pub(super) fn render_dying_snapshots(
     dying: Query<&DyingSnake>,
+    terrain: Res<Terrain>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut transforms: Query<&mut Transform, Without<Snake>>,
 ) {
     for death in &dying {
         let progress = (death.elapsed / super::death::DEATH_DURATION).clamp(0.0, 1.0);
         let radius = (death.snake.width * (1.0 - progress).powf(1.5)).max(0.001);
-        update_snake_visual(&death.snake, radius, &mut meshes, &mut transforms);
+        update_snake_visual(&death.snake, radius, &terrain, &mut meshes, &mut transforms);
     }
 }
 
@@ -441,6 +450,7 @@ mod tests {
             .init_resource::<RewindHistory>()
             .init_resource::<HeartClock>()
             .init_resource::<OrbitClock>()
+            .init_resource::<Terrain>()
             .init_resource::<NextState<GameState>>()
             .init_resource::<Time<Real>>()
             .init_resource::<Assets<Mesh>>()
@@ -526,6 +536,7 @@ mod tests {
             .init_resource::<RewindHistory>()
             .init_resource::<HeartClock>()
             .init_resource::<OrbitClock>()
+            .init_resource::<Terrain>()
             .init_resource::<NextState<GameState>>()
             .init_resource::<Time<Real>>()
             .init_resource::<Assets<Mesh>>()
@@ -545,6 +556,11 @@ mod tests {
 
         let mut old = SnakeState::initial(None, Vec3::Z, Vec3::X);
         old.life_id = 55;
+        old.digesting.push(DigestingFruit {
+            distance_from_head: 0.31,
+            radius: 0.09,
+            growth: 0.65,
+        });
         let mut late_bot = SnakeState::initial(Some(3), Vec3::NEG_Z, Vec3::X);
         late_bot.life_id = 12345;
         let mut fatal = old.clone();
@@ -561,6 +577,7 @@ mod tests {
             speed: 1.5,
             width: 0.05,
             change_length: 0.0,
+            digesting: Vec::new(),
             bot_curvature: 0.0,
             bot_rethink: 0.0,
             body_mesh: Handle::default(),
@@ -651,6 +668,9 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Scoreboard>().score, 12);
         assert_eq!(app.world().resource::<OrbitClock>().elapsed, 20.0);
+        let restored = app.world().get::<Snake>(player).unwrap();
+        assert_eq!(restored.digesting.len(), 1);
+        assert_eq!(restored.digesting[0].distance_from_head, 0.31);
         assert_eq!(app.world().resource::<Scoreboard>().hearts, 0);
         assert_eq!(app.world().resource::<HeartClock>().remaining, 18.0);
         assert!(!app.world().resource::<RewindHistory>().rewinding());

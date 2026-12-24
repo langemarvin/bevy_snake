@@ -3,8 +3,8 @@ use bevy::{prelude::*, time::Fixed};
 use crate::snake::GameState;
 
 use super::{
-    food::{spawn_apple, Food, FoodAssets, Heart, PendingFood, MAX_TOTAL_FOOD},
-    planet::{distance, orientation, tangent, GLOBE_RADIUS},
+    food::{spawn_fruit, Food, FoodAssets, Heart, PendingFood, FRUIT_VARIANTS, MAX_TOTAL_FOOD},
+    planet::{distance, tangent, Terrain},
     Snake,
 };
 
@@ -45,6 +45,7 @@ pub(super) fn animate_deaths(
     time: Res<Time<Fixed>>,
     mut next_state: ResMut<NextState<GameState>>,
     assets: Res<FoodAssets>,
+    terrain: Res<Terrain>,
     mut dying: Query<(Entity, &mut DyingSnake)>,
     pickups: Query<&Transform, Or<(With<Food>, With<PendingFood>, With<Heart>)>>,
 ) {
@@ -65,7 +66,15 @@ pub(super) fn animate_deaths(
                     continue;
                 }
                 let angle = i as f32 * 1.7;
-                let drop = spawn_apple(&mut commands, &assets, pos, DROP_RADIUS, i % 3, angle);
+                let drop = spawn_fruit(
+                    &mut commands,
+                    &assets,
+                    &terrain,
+                    pos,
+                    DROP_RADIUS,
+                    i % FRUIT_VARIANTS,
+                    angle,
+                );
                 commands.entity(drop).insert((
                     PendingFood {
                         food: Food {
@@ -76,10 +85,10 @@ pub(super) fn animate_deaths(
                         delay: 0.12 * i as f32 / count as f32,
                         angle,
                     },
-                    Transform::from_translation(pos * (GLOBE_RADIUS + 0.005))
+                    Transform::from_translation(pos * (terrain.radius(pos) + 0.005))
                         .with_scale(Vec3::splat(0.00375))
                         .with_rotation(
-                            orientation(pos, tangent(pos)) * Quat::from_rotation_z(angle),
+                            terrain.orientation(pos, tangent(pos)) * Quat::from_rotation_z(angle),
                         ),
                 ));
                 occupied.push(pos);
