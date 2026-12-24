@@ -3,11 +3,55 @@ use rand::Rng;
 
 pub(crate) const GLOBE_RADIUS: f32 = 2.2;
 
-// A single fixed sun defines the day/night terminator. The world
-// itself is all grass and contains no blocked terrain.
+// Initial solar axis and orbital distances for the miniature system.
+// The sun is inertially fixed; the Earth and moon are in circular orbits.
 pub(crate) const SUN_DIRECTION: Vec3 = Vec3::new(-0.88, 0.42, 0.20);
 pub(crate) const SUN_DISTANCE: f32 = 9.0;
 pub(crate) const SUN_RADIUS: f32 = 0.42;
+pub(crate) const MOON_DISTANCE: f32 = 7.2;
+pub(crate) const MOON_RADIUS: f32 = 0.46;
+pub(crate) const EARTH_ORBIT_PERIOD: f32 = 120.0;
+pub(crate) const MOON_ORBIT_PERIOD: f32 = 30.0;
+
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub(crate) struct OrbitClock {
+    pub elapsed: f32,
+}
+
+impl OrbitClock {
+    /// Actual circular orbits in an inertial frame with the sun at zero.
+    /// Rendering uses an Earth-centered floating origin, so the existing
+    /// surface physics stays precise while the Earth travels around the sun.
+    pub(crate) fn earth_in_solar_frame(&self) -> Vec3 {
+        let start = sun_direction();
+        let angle = std::f32::consts::TAU * self.elapsed / EARTH_ORBIT_PERIOD;
+        Quat::from_axis_angle(tangent(start), angle) * (-start * SUN_DISTANCE)
+    }
+    pub(crate) fn sun_position(&self) -> Vec3 {
+        -self.earth_in_solar_frame()
+    }
+    pub(crate) fn moon_in_solar_frame(&self) -> Vec3 {
+        let start = -sun_direction();
+        let angle = std::f32::consts::TAU * self.elapsed / MOON_ORBIT_PERIOD;
+        self.earth_in_solar_frame()
+            + Quat::from_axis_angle(tangent(start), angle) * (start * MOON_DISTANCE)
+    }
+    pub(crate) fn moon_position(&self) -> Vec3 {
+        self.moon_in_solar_frame() - self.earth_in_solar_frame()
+    }
+}
+
+#[derive(Component)]
+pub(crate) enum CelestialRole {
+    SunBody,
+    SunLight,
+    MoonBody,
+    MoonLight,
+}
+
+pub(super) fn advance_orbits(time: Res<Time<Fixed>>, mut clock: ResMut<OrbitClock>) {
+    clock.elapsed = (clock.elapsed + time.delta_secs()).rem_euclid(EARTH_ORBIT_PERIOD);
+}
 
 pub(crate) fn sun_direction() -> Vec3 {
     SUN_DIRECTION.normalize()
@@ -106,9 +150,38 @@ mod tests {
     }
 
     #[test]
+    fn earth_and_moon_follow_centered_circular_orbits() {
+        let start = OrbitClock::default();
+        for elapsed in [0.0, 7.5, 15.0, 30.0, 60.0, 120.0] {
+            let at = OrbitClock { elapsed };
+            assert!((at.earth_in_solar_frame().length() - SUN_DISTANCE).abs() < 0.0001);
+            assert!((at.moon_position().length() - MOON_DISTANCE).abs() < 0.0001);
+        }
+        let half = OrbitClock {
+            elapsed: EARTH_ORBIT_PERIOD / 2.0,
+        };
+        assert!(
+            half.earth_in_solar_frame()
+                .distance(-start.earth_in_solar_frame())
+                < 0.0001
+        );
+        let moon_cycle = OrbitClock {
+            elapsed: MOON_ORBIT_PERIOD,
+        };
+        assert!(moon_cycle.moon_position().distance(start.moon_position()) < 0.0001);
+        assert!(
+            OrbitClock { elapsed: 7.5 }
+                .moon_position()
+                .distance(start.moon_position())
+                > 1.0
+        );
+    }
+
+    #[test]
     fn sun_orbit_is_beyond_the_entire_camera_orbit() {
         let camera_distance = ((GLOBE_RADIUS + 3.1).powi(2) + 1.8_f32.powi(2)).sqrt();
         assert!(SUN_DISTANCE - SUN_RADIUS * 1.4 > camera_distance);
+        assert!(MOON_DISTANCE - MOON_RADIUS > camera_distance);
         assert_eq!(sun_near_plane_opacity(-1.0), 0.0);
         assert_eq!(sun_near_plane_opacity(1.2), 1.0);
         assert!((sun_near_plane_opacity(0.6) - 0.5).abs() < 0.00001);

@@ -39,33 +39,35 @@ pub fn setup(mut commands: Commands) {
     // rotates with the snake's heading during gameplay.
     commands.insert_resource(ClearColor(Color::srgb(0.018, 0.028, 0.060)));
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.79, 0.88, 1.0),
-        brightness: 8.0,
+        // Faint night-sky fill means even a new moon never makes the ground black.
+        color: Color::srgb(0.56, 0.71, 1.0),
+        brightness: 55.0,
         ..default()
     });
     spawn_game_camera(&mut commands);
     commands.spawn((
+        in_game::planet::CelestialRole::SunLight,
         DirectionalLight {
             illuminance: 12_000.0,
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_translation(in_game::planet::sun_direction() * 8.0)
+        Transform::from_translation(in_game::planet::OrbitClock::default().sun_position())
             .looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    // WebGL2 supports only one DirectionalLight in this Bevy build.
-    // Use a single distant, fixed, cool PointLight to mimic moonlight
-    // without replacing the sun or adding camera-relative lights.
+    // WebGL2 supports only one DirectionalLight. The moon carries a
+    // weak cool PointLight along its actual orbit instead.
     commands.spawn((
+        in_game::planet::CelestialRole::MoonLight,
         PointLight {
             color: Color::srgb(0.68, 0.80, 1.0),
-            intensity: 220_000.0,
-            range: 18.0,
+            intensity: 160_000.0,
+            range: 16.0,
             radius: 0.3,
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_translation(-in_game::planet::sun_direction() * 8.0),
+        Transform::from_translation(in_game::planet::OrbitClock::default().moon_position()),
     ));
 }
 

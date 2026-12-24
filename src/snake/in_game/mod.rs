@@ -36,13 +36,15 @@ pub struct InGamePlugin;
 impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RewindHistory>()
-            .init_resource::<HeartClock>();
+            .init_resource::<HeartClock>()
+            .init_resource::<planet::OrbitClock>();
         app.add_systems(OnEnter(GameState::InGame), (try_setup, unpause_time));
         app.add_systems(OnExit(GameState::InGame), pause_time);
         app.add_systems(Startup, (render::spawn_planet, setup_food_assets));
         app.add_systems(
             FixedUpdate,
             (
+                planet::advance_orbits,
                 move_snakes,
                 check_collisions,
                 spawn_bots,
@@ -60,6 +62,7 @@ impl Plugin for InGamePlugin {
                 update_meshes,
                 animate_deaths,
                 animate_pending_food,
+                render::update_celestial,
                 render::follow_player,
             )
                 .chain()
@@ -71,6 +74,7 @@ impl Plugin for InGamePlugin {
                 rewind::play_rewind,
                 update_meshes,
                 rewind::render_dying_snapshots,
+                render::update_celestial,
                 render::follow_player,
             )
                 .chain()
@@ -127,6 +131,7 @@ fn try_setup(
     mut scoreboard: ResMut<Scoreboard>,
     mut history: ResMut<RewindHistory>,
     mut heart_clock: ResMut<HeartClock>,
+    mut orbit: ResMut<planet::OrbitClock>,
     entity_query: Query<(), Or<(With<Snake>, With<DyingSnake>)>>,
 ) {
     if entity_query.iter().next().is_some() {
@@ -137,6 +142,7 @@ fn try_setup(
     scoreboard.hearts = 0;
     history.reset();
     *heart_clock = HeartClock::default();
+    *orbit = planet::OrbitClock::default();
 
     spawn_snake(
         &mut commands,

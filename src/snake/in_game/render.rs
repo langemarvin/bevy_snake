@@ -10,8 +10,8 @@ use bevy::{
 use super::{
     death::DyingSnake,
     planet::{
-        color, orientation, random_normal, sun_direction, sun_near_plane_opacity, tangent,
-        GLOBE_RADIUS, SUN_DISTANCE, SUN_RADIUS,
+        color, orientation, random_normal, sun_near_plane_opacity, tangent, CelestialRole,
+        OrbitClock, GLOBE_RADIUS, MOON_RADIUS, SUN_RADIUS,
     },
     Snake, SnakeElement,
 };
@@ -68,13 +68,14 @@ pub fn spawn_planet(
     });
     commands
         .spawn((
+            CelestialRole::SunBody,
             Sun {
                 core: sun.clone(),
                 halo: halo.clone(),
                 opacity: 1.0,
                 applied_opacity: 1.0,
             },
-            Transform::from_translation(sun_direction() * SUN_DISTANCE),
+            Transform::from_translation(OrbitClock::default().sun_position()),
             Visibility::default(),
         ))
         .with_children(|star| {
@@ -91,6 +92,20 @@ pub fn spawn_planet(
                 bevy::light::NotShadowCaster,
             ));
         });
+    let moon = meshes.add(sphere_mesh(MOON_RADIUS, 40, 80, moon_color));
+    let moon_material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        perceptual_roughness: 0.96,
+        emissive: LinearRgba::rgb(0.012, 0.015, 0.022),
+        ..default()
+    });
+    commands.spawn((
+        CelestialRole::MoonBody,
+        Mesh3d(moon),
+        MeshMaterial3d(moon_material),
+        Transform::from_translation(OrbitClock::default().moon_position()),
+        bevy::light::NotShadowCaster,
+    ));
 }
 
 #[derive(Component)]
@@ -102,27 +117,29 @@ pub(super) struct Sun {
 }
 
 fn planet_mesh() -> Mesh {
-    const LAT: usize = 96;
-    const LON: usize = 192;
+    sphere_mesh(GLOBE_RADIUS, 96, 192, color)
+}
+
+fn sphere_mesh(radius: f32, lat: usize, lon: usize, tint: impl Fn(Vec3) -> [f32; 4]) -> Mesh {
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut colors = Vec::new();
     let mut indices = Vec::new();
-    for row in 0..=LAT {
-        let theta = PI * row as f32 / LAT as f32;
-        for col in 0..=LON {
-            let phi = TAU * col as f32 / LON as f32;
+    for row in 0..=lat {
+        let theta = PI * row as f32 / lat as f32;
+        for col in 0..=lon {
+            let phi = TAU * col as f32 / lon as f32;
             let n = Vec3::new(
                 theta.sin() * phi.cos(),
                 theta.cos(),
                 theta.sin() * phi.sin(),
             );
-            positions.push((n * GLOBE_RADIUS).to_array());
+            positions.push((n * radius).to_array());
             normals.push(n.to_array());
-            colors.push(color(n));
-            if row < LAT && col < LON {
-                let a = (row * (LON + 1) + col) as u32;
-                let b = a + (LON + 1) as u32;
+            colors.push(tint(n));
+            if row < lat && col < lon {
+                let a = (row * (lon + 1) + col) as u32;
+                let b = a + (lon + 1) as u32;
                 indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
             }
         }
@@ -132,6 +149,48 @@ fn planet_mesh() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_indices(Indices::U32(indices))
+}
+
+// Procedural gray lunar maria and craters, on a true 3D sphere.
+fn moon_color(n: Vec3) -> [f32; 4] {
+    let details = (n.x * 17.0 + n.z * 9.0).sin() * (n.y * 22.0 - n.z * 13.0).cos();
+    let mut shade = 0.29 + details * 0.055;
+    for (center, radius) in [
+        (Vec3::new(0.40, 0.63, 0.66), 0.23),
+        (Vec3::new(-0.74, 0.14, 0.66), 0.31),
+        (Vec3::new(0.20, -0.75, 0.63), 0.16),
+        (Vec3::new(-0.31, -0.51, -0.80), 0.26),
+        (Vec3::new(0.71, 0.10, -0.69), 0.32),
+        (Vec3::new(0.08, 0.93, -0.29), 0.19),
+    ] {
+        let d = n.dot(center.normalize()).clamp(-1.0, 1.0).acos();
+        if d < radius {
+            shade -= 0.085 * (1.0 - d / radius);
+        }
+        if (d - radius).abs() < 0.025 {
+            shade += 0.035;
+        }
+    }
+    [shade, shade * 1.02, shade * 1.07, 1.0]
+}
+
+pub(super) fn update_celestial(
+    orbit: Res<OrbitClock>,
+    mut objects: Query<(&CelestialRole, &mut Transform)>,
+) {
+    // All inertial positions are rebased to the current Earth position.
+    let sun = orbit.sun_position();
+    let moon = orbit.moon_position();
+    for (role, mut transform) in &mut objects {
+        match role {
+            CelestialRole::SunBody => transform.translation = sun,
+            CelestialRole::SunLight => {
+                *transform = Transform::from_translation(sun).looking_at(Vec3::ZERO, Vec3::Y)
+            }
+            CelestialRole::MoonBody => transform.translation = moon,
+            CelestialRole::MoonLight => transform.translation = moon,
+        }
+    }
 }
 
 fn grass_mesh() -> Mesh {
@@ -202,6 +261,7 @@ pub(super) fn follow_player(
     snakes: Query<&Snake>,
     dying: Query<&DyingSnake>,
     time: Res<Time<Real>>,
+    orbit: Res<OrbitClock>,
     mut rig: Local<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
     mut sun: Single<(&mut Sun, &mut Visibility)>,
@@ -254,7 +314,7 @@ pub(super) fn follow_player(
     // It can never enter between the camera and planet. Let normal depth
     // testing hide it behind the globe, and only softly fade at the near plane.
     let camera_forward = camera.rotation * -Vec3::Z;
-    let depth = (sun_direction() * SUN_DISTANCE - eye).dot(camera_forward);
+    let depth = (orbit.sun_position() - eye).dot(camera_forward);
     let target_opacity = sun_near_plane_opacity(depth);
     let (sun, visibility) = &mut *sun;
     let blend = 1.0 - (-dt * 8.0).exp();

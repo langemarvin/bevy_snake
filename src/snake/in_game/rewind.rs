@@ -10,6 +10,7 @@ use super::{
         spawn_apple, spawn_heart, Food, FoodAssets, Heart, HeartClock, PendingFood, PickupId,
         PickupVisual,
     },
+    planet::OrbitClock,
     render::update_snake_visual,
     spawn_snake_snapshot, Snake, SnakeElement, BOT_LENGTH, BOT_WIDTH,
 };
@@ -92,6 +93,7 @@ struct PickupState {
 #[derive(Clone)]
 struct Frame {
     score: u32,
+    orbit_elapsed: f32,
     snakes: Vec<SnakeState>,
     pickups: Vec<PickupState>,
 }
@@ -162,6 +164,7 @@ type PickupQuery<'w, 's> = Query<
 pub(super) fn record_history(
     mut history: ResMut<RewindHistory>,
     scoreboard: Res<Scoreboard>,
+    orbit: Res<OrbitClock>,
     snakes: SnakeQuery,
     pickups: PickupQuery,
 ) {
@@ -179,6 +182,7 @@ pub(super) fn record_history(
     history.ticks = 0;
     let frame = Frame {
         score: scoreboard.score,
+        orbit_elapsed: orbit.elapsed,
         snakes: snakes
             .iter()
             .filter_map(|(_, snake, dying)| {
@@ -216,6 +220,7 @@ pub(super) fn play_rewind(
     time: Res<Time<Real>>,
     mut history: ResMut<RewindHistory>,
     mut scoreboard: ResMut<Scoreboard>,
+    mut orbit: ResMut<OrbitClock>,
     mut clock: ResMut<HeartClock>,
     mut next_state: ResMut<NextState<GameState>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -376,6 +381,7 @@ pub(super) fn play_rewind(
     // Only the points earned AFTER the restored moment are lost; the
     // spent heart is deliberately not restored.
     scoreboard.score = frame.score;
+    orbit.elapsed = frame.orbit_elapsed;
 
     if finished {
         let frame = frame.clone();
@@ -418,6 +424,7 @@ mod tests {
         assert!(h.rewarded_kills.insert(91));
         let frame = Frame {
             score: 12,
+            orbit_elapsed: 20.0,
             snakes: vec![],
             pickups: vec![],
         };
@@ -438,6 +445,7 @@ mod tests {
         app.init_resource::<Scoreboard>()
             .init_resource::<RewindHistory>()
             .init_resource::<HeartClock>()
+            .init_resource::<OrbitClock>()
             .init_resource::<NextState<GameState>>()
             .init_resource::<Time<Real>>()
             .init_resource::<Assets<Mesh>>()
@@ -504,11 +512,13 @@ mod tests {
             h.claimed_hearts.insert(100);
             h.frames.push_back(Frame {
                 score: 12,
+                orbit_elapsed: 20.0,
                 snakes: vec![old.clone()],
                 pickups: vec![apple, claimed],
             });
             h.frames.push_back(Frame {
                 score: 22,
+                orbit_elapsed: 25.0,
                 snakes: vec![old],
                 pickups: vec![],
             });
@@ -528,6 +538,7 @@ mod tests {
             .advance_by(std::time::Duration::from_secs_f32(0.1));
         app.update();
         assert_eq!(app.world().resource::<Scoreboard>().score, 12);
+        assert_eq!(app.world().resource::<OrbitClock>().elapsed, 20.0);
         assert_eq!(app.world().resource::<Scoreboard>().hearts, 0);
         assert!(!app.world().resource::<RewindHistory>().rewinding());
         let world = app.world_mut();
