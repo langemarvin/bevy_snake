@@ -310,7 +310,7 @@ fn grass_mesh(terrain: &Terrain) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Resource)]
 pub(super) struct CameraRig {
     normal: Vec3,
     up: Vec3,
@@ -336,7 +336,9 @@ pub(super) fn follow_player(
     terrain: Res<Terrain>,
     state: Res<State<crate::snake::GameState>>,
     history: Res<super::rewind::RewindHistory>,
-    mut rig: Local<CameraRig>,
+    // The same rig serves both live play and rewind. Independent Local
+    // states would jump back toward the fatal position after the hold.
+    mut rig: ResMut<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
     mut sun: Single<(&mut Sun, &mut Visibility)>,
     mut materials: ResMut<Assets<StandardMaterial>>,

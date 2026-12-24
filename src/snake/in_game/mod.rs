@@ -40,7 +40,8 @@ impl Plugin for InGamePlugin {
         app.init_resource::<RewindHistory>()
             .init_resource::<HeartClock>()
             .init_resource::<planet::OrbitClock>()
-            .init_resource::<planet::Terrain>();
+            .init_resource::<planet::Terrain>()
+            .init_resource::<render::CameraRig>();
         app.add_systems(
             OnEnter(GameState::InGame),
             (try_setup, unpause_time).chain(),
@@ -148,6 +149,7 @@ fn try_setup(
     mut heart_clock: ResMut<HeartClock>,
     mut orbit: ResMut<planet::OrbitClock>,
     mut terrain: ResMut<planet::Terrain>,
+    mut camera_rig: ResMut<render::CameraRig>,
     terrain_meshes: Query<(&render::TerrainMesh, &Mesh3d)>,
     entity_query: Query<(), Or<(With<Snake>, With<DyingSnake>)>>,
 ) {
@@ -161,6 +163,7 @@ fn try_setup(
     *heart_clock = HeartClock::default();
     *orbit = planet::OrbitClock::default();
     *terrain = planet::Terrain::from_seed(rand::thread_rng().gen());
+    *camera_rig = render::CameraRig::default();
     render::regenerate_terrain(&terrain, &mut meshes, &terrain_meshes);
 
     spawn_snake(
@@ -494,6 +497,17 @@ mod tests {
             frozen_frames >= 29,
             "the world must stay frozen about half a second"
         );
+        {
+            let world = app.world_mut();
+            let mut cameras = world.query_filtered::<&Transform, With<Camera3d>>();
+            let resumed = cameras.single(world).unwrap();
+            assert!(
+                resumed
+                    .translation
+                    .distance(frozen_camera.unwrap().translation)
+                    < 0.12
+            );
+        }
         assert_eq!(
             *app.world().resource::<State<GameState>>().get(),
             GameState::InGame
