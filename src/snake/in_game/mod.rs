@@ -38,6 +38,7 @@ pub struct InGamePlugin;
 impl Plugin for InGamePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RewindHistory>()
+            .init_resource::<rewind::RecoveryRamp>()
             .init_resource::<HeartClock>()
             .init_resource::<planet::OrbitClock>()
             .init_resource::<planet::Terrain>()
@@ -70,6 +71,7 @@ impl Plugin for InGamePlugin {
         app.add_systems(
             Update,
             (
+                rewind::ease_back_into_game,
                 update_meshes,
                 rewind::render_dying_snapshots,
                 render::update_celestial,
@@ -107,6 +109,8 @@ pub struct Snake {
     pub(self) bot: Option<usize>,
     pub(self) bot_curvature: f32,
     pub(self) bot_rethink: f32,
+    pub(self) bot_boost_remaining: f32,
+    pub(self) bot_boost_cooldown: f32,
     pub(self) body_mesh: Handle<Mesh>,
     pub(self) head_visual: Entity,
     pub(self) tail_visual: Entity,
@@ -136,7 +140,8 @@ fn pause_time(mut time: ResMut<Time<Virtual>>) {
     time.pause();
 }
 
-fn unpause_time(mut time: ResMut<Time<Virtual>>) {
+fn unpause_time(mut time: ResMut<Time<Virtual>>, recovery: Res<rewind::RecoveryRamp>) {
+    time.set_relative_speed(recovery.speed());
     time.unpause();
 }
 
@@ -146,6 +151,7 @@ fn try_setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut scoreboard: ResMut<Scoreboard>,
     mut history: ResMut<RewindHistory>,
+    mut recovery: ResMut<rewind::RecoveryRamp>,
     mut heart_clock: ResMut<HeartClock>,
     mut orbit: ResMut<planet::OrbitClock>,
     mut terrain: ResMut<planet::Terrain>,
@@ -160,6 +166,7 @@ fn try_setup(
     scoreboard.score = 0;
     scoreboard.hearts = 0;
     history.reset();
+    recovery.reset();
     *heart_clock = HeartClock::default();
     *orbit = planet::OrbitClock::default();
     *terrain = planet::Terrain::from_seed(rand::thread_rng().gen());
@@ -340,6 +347,8 @@ fn spawn_snake_snapshot(
         bot,
         bot_curvature: state.bot_curvature,
         bot_rethink: state.bot_rethink,
+        bot_boost_remaining: state.bot_boost_remaining,
+        bot_boost_cooldown: state.bot_boost_cooldown,
         body_mesh: snake_mesh,
         head_visual,
         tail_visual,
@@ -355,10 +364,15 @@ fn spawn_snake_snapshot(
         entity.insert(snake);
     }
     entity.add_children(&[head_visual, tail_visual]);
-    if bot.is_none() {
-        let owner = entity.id();
-        boost::spawn_speed_trail(commands, meshes, materials, owner);
-    }
+    let owner = entity.id();
+    boost::spawn_speed_trail(
+        commands,
+        meshes,
+        materials,
+        owner,
+        body_color,
+        bot.is_none(),
+    );
 }
 
 pub fn teardown(
@@ -430,6 +444,27 @@ mod tests {
                 .expect("player spawn")
                 .0
         };
+        // Every AI has the same native trail renderer, tinted in its own color.
+        {
+            use bevy::ecs::system::RunSystemOnce;
+            let world = app.world_mut();
+            let mut query = world.query::<(Entity, &Snake)>();
+            let bot = query.iter(world).find(|(_, s)| s.bot.is_some()).unwrap().0;
+            world.get_mut::<Snake>(bot).unwrap().boost = 0.8;
+            world.run_system_once(boost::update_boost_fx).unwrap();
+            let mut trails = world.query::<(&boost::BoostTrail, &Visibility, &Mesh3d)>();
+            let (_, visible, mesh) = trails.iter(world).find(|(t, _, _)| t.owner == bot).unwrap();
+            assert_eq!(*visible, Visibility::Visible);
+            assert!(
+                world
+                    .resource::<Assets<Mesh>>()
+                    .get(&mesh.0)
+                    .unwrap()
+                    .count_vertices()
+                    > 3
+            );
+            world.get_mut::<Snake>(bot).unwrap().boost = 0.0;
+        }
         // W triggers the effect through the actual fixed movement schedule,
         // and releasing it fades the glow and ribbons without changing physics.
         app.world_mut()
@@ -442,9 +477,11 @@ mod tests {
         assert!(boosted > 0.4);
         {
             let world = app.world_mut();
-            let mut trails =
-                world.query_filtered::<(&Visibility, &Mesh3d), With<boost::BoostTrail>>();
-            let (visibility, mesh) = trails.single(world).unwrap();
+            let mut trails = world.query::<(&boost::BoostTrail, &Visibility, &Mesh3d)>();
+            let (_, visibility, mesh) = trails
+                .iter(world)
+                .find(|(t, _, _)| t.owner == player)
+                .unwrap();
             assert_eq!(*visibility, Visibility::Visible);
             let assets = world.resource::<Assets<Mesh>>();
             assert!(assets.get(&mesh.0).unwrap().count_vertices() > 3);
@@ -517,12 +554,22 @@ mod tests {
         assert!(app.world().resource::<planet::OrbitClock>().elapsed <= before);
         assert_eq!(app.world().resource::<planet::Terrain>().seed, round_seed);
         assert!(app.world().get::<Snake>(player).is_some());
-        // The next actual simulation tick advances again.
+        // The world starts slowly and reaches full speed only after the ramp.
+        assert!(app.world().resource::<Time<Virtual>>().relative_speed() < 0.10);
         let restored = app.world().resource::<planet::OrbitClock>().elapsed;
-        for _ in 0..3 {
+        for _ in 0..12 {
+            app.update();
+        }
+        let halfway = app.world().resource::<Time<Virtual>>().relative_speed();
+        assert!((0.25..0.85).contains(&halfway));
+        for _ in 0..15 {
             app.update();
         }
         assert!(app.world().resource::<planet::OrbitClock>().elapsed > restored);
+        assert_eq!(
+            app.world().resource::<Time<Virtual>>().relative_speed(),
+            1.0
+        );
         assert!(app.world().get::<Snake>(player).is_some());
         // Pause/resume uses the same generation. Only a genuinely new round
         // regenerates the mesh and chooses a new terrain seed.
@@ -562,6 +609,8 @@ mod tests {
             bot,
             bot_curvature: 0.0,
             bot_rethink: 0.0,
+            bot_boost_remaining: 0.0,
+            bot_boost_cooldown: 0.0,
             elements: vec![SnakeElement {
                 length: BOT_LENGTH,
                 normal: tail,
@@ -587,6 +636,54 @@ mod tests {
             .init_resource::<NextState<GameState>>()
             .add_systems(Update, check_collisions);
         app
+    }
+
+    #[test]
+    fn bot_sprints_only_toward_nearby_food_with_clear_runway() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Touches>()
+            .init_resource::<Time<Fixed>>()
+            .add_systems(Update, move_snakes);
+        app.world_mut()
+            .spawn((Window::default(), bevy::window::PrimaryWindow));
+        let bot = app
+            .world_mut()
+            .spawn(test_snake(Some(0), Vec3::Z, Vec3::X))
+            .id();
+        let fruit_pos = advance(Vec3::Z, Vec3::X, 0.0, 0.65).0;
+        app.world_mut().spawn((
+            Food {
+                radius: 0.09,
+                growth: 0.65,
+            },
+            Transform::from_translation(fruit_pos * planet::GLOBE_RADIUS),
+        ));
+        let dt = 1.0 / 60.0;
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .advance_by(std::time::Duration::from_secs_f32(dt));
+        app.update();
+        let snake = app.world().get::<Snake>(bot).unwrap();
+        assert!(snake.bot_boost_remaining > 0.0 && snake.bot_boost_cooldown > 1.0);
+        assert!(snake.boost > 0.0);
+        let last = snake.elements.last().unwrap();
+        assert!((distance(last.pos(last.length).0, Vec3::Z) - 2.5 * dt).abs() < 0.001);
+
+        // A competing body in the approach corridor forbids a sprint.
+        let obstacle = test_snake(Some(1), fruit_pos, tangent(fruit_pos));
+        let obstacle_entity = app.world_mut().spawn(obstacle).id();
+        let bodies: Vec<_> = [bot, obstacle_entity]
+            .iter()
+            .map(|&e| Body::new(e, app.world().get::<Snake>(e).unwrap()))
+            .collect();
+        assert!(!ai::boost_runway_clear(&bodies[0], &bodies, 0.0, 0.65));
+        app.world_mut().get_mut::<Snake>(bot).unwrap().bot_rethink = 0.0;
+        app.update();
+        assert_eq!(
+            app.world().get::<Snake>(bot).unwrap().bot_boost_remaining,
+            0.0
+        );
     }
 
     #[test]

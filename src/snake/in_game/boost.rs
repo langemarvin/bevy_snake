@@ -14,7 +14,8 @@ use super::{
 
 #[derive(Component)]
 pub(super) struct BoostTrail {
-    owner: Entity,
+    pub owner: Entity,
+    tint: LinearRgba,
 }
 
 // Ease in/out at a fixed simulation rate. The effect is stored in each
@@ -34,14 +35,27 @@ pub(super) fn spawn_speed_trail(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     owner: Entity,
+    color: Color,
+    player: bool,
 ) {
     // All four streaks are one native mesh and material, not dozens of
     // particles or lights. Emission uses the existing HDR Bloom camera.
+    let linear = color.to_linear();
+    let max = linear.red.max(linear.green).max(linear.blue).max(0.01);
+    let tint = if player {
+        LinearRgba::rgb(0.10, 0.83, 1.0)
+    } else {
+        LinearRgba::rgb(
+            0.20 + 0.80 * linear.red / max,
+            0.20 + 0.80 * linear.green / max,
+            0.20 + 0.80 * linear.blue / max,
+        )
+    };
     commands.spawn((
-        BoostTrail { owner },
+        BoostTrail { owner, tint },
         Mesh3d(meshes.add(empty_mesh())),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.25, 0.96, 1.0, 0.0),
+            base_color: Color::linear_rgba(tint.red, tint.green, tint.blue, 0.0),
             emissive: LinearRgba::rgb(0.0, 0.0, 0.0),
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
@@ -144,32 +158,47 @@ pub(super) fn update_boost_fx(
 ) {
     for (trail, mesh, material, mut visibility) in &mut trails {
         let Ok((snake, body)) = snakes.get(trail.owner) else {
-            *visibility = Visibility::Hidden;
+            if *visibility != Visibility::Hidden {
+                *visibility = Visibility::Hidden;
+            }
             continue;
         };
         let boost = snake.boost;
         if let Some(mut mat) = materials.get_mut(&body.0) {
             let glow = object_glow(mat.base_color);
             let emission = LinearRgba::rgb(
-                glow.red + 0.25 * boost,
-                glow.green + 0.95 * boost,
-                glow.blue + 1.0 * boost,
+                glow.red + trail.tint.red * boost,
+                glow.green + trail.tint.green * boost,
+                glow.blue + trail.tint.blue * boost,
             );
             if mat.emissive != emission {
                 mat.emissive = emission;
             }
         }
         if boost < 0.005 {
-            *visibility = Visibility::Hidden;
+            if *visibility != Visibility::Hidden {
+                *visibility = Visibility::Hidden;
+            }
             continue;
         }
-        *visibility = Visibility::Visible;
+        if *visibility != Visibility::Visible {
+            *visibility = Visibility::Visible;
+        }
         if let Some(mut asset) = meshes.get_mut(&mesh.0) {
             *asset = speed_streak_mesh(snake, &terrain, orbit.elapsed);
         }
         if let Some(mut mat) = materials.get_mut(&material.0) {
-            mat.base_color = Color::srgba(0.25, 0.96, 1.0, boost * 0.90);
-            mat.emissive = LinearRgba::rgb(0.40 * boost, 3.3 * boost, 4.0 * boost);
+            mat.base_color = Color::linear_rgba(
+                trail.tint.red,
+                trail.tint.green,
+                trail.tint.blue,
+                boost * 0.90,
+            );
+            mat.emissive = LinearRgba::rgb(
+                trail.tint.red * 4.0 * boost,
+                trail.tint.green * 4.0 * boost,
+                trail.tint.blue * 4.0 * boost,
+            );
         }
     }
 }

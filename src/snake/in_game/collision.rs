@@ -46,7 +46,7 @@ impl Body {
             head,
             direction,
             radius: snake.width,
-            max_speed: snake.speed * if snake.bot.is_none() { 2.0 } else { 1.0 },
+            max_speed: snake.speed * 2.0,
             segments,
         }
     }

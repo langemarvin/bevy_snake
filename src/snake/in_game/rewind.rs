@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use bevy::{prelude::*, time::Real};
+use bevy::{
+    prelude::*,
+    time::{Real, Virtual},
+};
 
 use crate::snake::{hud::PickupKind, GameState, Scoreboard};
 
@@ -22,6 +25,63 @@ const REWIND_TICKS: usize = 180; // 3 seconds.
 const FRAME_COUNT: usize = 3 * REWIND_TICKS + 1;
 pub(super) const PLAYBACK_SPEED: f32 = 5.0;
 const SETTLE_SECONDS: f32 = 0.5;
+// Keep full reverse speed initially, then ease to zero over the final portion.
+const BRAKE_TAIL: f32 = 0.30;
+const RESTART_SECONDS: f32 = 0.40;
+
+fn playback_duration(ticks: usize) -> f32 {
+    ticks as f32 / (SAMPLE_RATE * PLAYBACK_SPEED * (1.0 - BRAKE_TAIL * 0.5))
+}
+
+fn rewind_progress(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let cutoff = 1.0 - BRAKE_TAIL;
+    let area = 1.0 - BRAKE_TAIL * 0.5;
+    if t <= cutoff {
+        t / area
+    } else {
+        let u = (t - cutoff) / BRAKE_TAIL;
+        (cutoff + BRAKE_TAIL * (u - 0.5 * u * u)) / area
+    }
+}
+
+#[derive(Resource, Default)]
+pub(super) struct RecoveryRamp {
+    elapsed: Option<f32>,
+}
+impl RecoveryRamp {
+    pub fn reset(&mut self) {
+        self.elapsed = None;
+    }
+    pub fn start(&mut self) {
+        self.elapsed = Some(0.0);
+    }
+    pub fn speed(&self) -> f32 {
+        self.elapsed.map_or(1.0, |elapsed| {
+            let t = (elapsed / RESTART_SECONDS).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        })
+    }
+    fn advance(&mut self, dt: f32) {
+        if let Some(elapsed) = self.elapsed.as_mut() {
+            *elapsed += dt;
+            if *elapsed >= RESTART_SECONDS {
+                self.reset();
+            }
+        }
+    }
+}
+
+pub(super) fn ease_back_into_game(
+    real: Res<Time<Real>>,
+    mut virtual_time: ResMut<Time<Virtual>>,
+    mut recovery: ResMut<RecoveryRamp>,
+) {
+    if recovery.elapsed.is_some() {
+        recovery.advance(real.delta_secs());
+        virtual_time.set_relative_speed(recovery.speed());
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct SnakeState {
@@ -35,6 +95,8 @@ pub(super) struct SnakeState {
     pub boost: f32,
     pub bot_curvature: f32,
     pub bot_rethink: f32,
+    pub bot_boost_remaining: f32,
+    pub bot_boost_cooldown: f32,
     pub death: Option<(f32, bool)>,
 }
 
@@ -58,6 +120,8 @@ impl SnakeState {
             boost: 0.0,
             bot_curvature: 0.0,
             bot_rethink: 0.0,
+            bot_boost_remaining: 0.0,
+            bot_boost_cooldown: bot.map_or(0.0, |slot| 0.5 + (slot % 3) as f32 * 0.25),
             death: None,
         }
     }
@@ -74,6 +138,8 @@ impl SnakeState {
             boost: snake.boost,
             bot_curvature: snake.bot_curvature,
             bot_rethink: snake.bot_rethink,
+            bot_boost_remaining: snake.bot_boost_remaining,
+            bot_boost_cooldown: snake.bot_boost_cooldown,
             death,
         }
     }
@@ -88,6 +154,8 @@ impl SnakeState {
         snake.boost = self.boost;
         snake.bot_curvature = self.bot_curvature;
         snake.bot_rethink = self.bot_rethink;
+        snake.bot_boost_remaining = self.bot_boost_remaining;
+        snake.bot_boost_cooldown = self.bot_boost_cooldown;
     }
 }
 
@@ -111,7 +179,9 @@ struct Frame {
 }
 
 struct Playback {
-    cursor: f32,
+    start: usize,
+    elapsed: f32,
+    duration: f32,
     last_index: Option<usize>,
     target: usize,
     settle_remaining: Option<f32>,
@@ -130,10 +200,14 @@ impl RewindHistory {
         if self.frames.is_empty() || self.playback.is_some() {
             return false;
         }
+        let start = self.frames.len() - 1;
+        let target = start.saturating_sub(REWIND_TICKS);
         self.playback = Some(Playback {
-            cursor: (self.frames.len() - 1) as f32,
+            start,
+            elapsed: 0.0,
+            duration: playback_duration(start - target),
             last_index: None,
-            target: (self.frames.len() - 1).saturating_sub(REWIND_TICKS),
+            target,
             settle_remaining: None,
         });
         true
@@ -240,6 +314,7 @@ pub(super) fn play_rewind(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut history: ResMut<RewindHistory>,
+    mut recovery: ResMut<RecoveryRamp>,
     mut scoreboard: ResMut<Scoreboard>,
     mut orbit: ResMut<OrbitClock>,
     mut clock: ResMut<HeartClock>,
@@ -260,6 +335,7 @@ pub(super) fn play_rewind(
         *remaining -= time.delta_secs();
         if *remaining <= 0.00001 {
             history.playback = None;
+            recovery.start();
             next_state.set(GameState::InGame);
         }
         return;
@@ -268,12 +344,16 @@ pub(super) fn play_rewind(
     // Playback is driven by real time while Bevy's virtual gameplay time
     // remains paused; no bots move, food spawns or collisions occur.
     if playback.last_index.is_some() {
-        playback.cursor = (playback.cursor
-            - time.delta_secs().min(0.25) * SAMPLE_RATE * PLAYBACK_SPEED)
-            .max(target as f32);
+        playback.elapsed += time.delta_secs().min(0.25);
     }
-    let index = playback.cursor.round() as usize;
-    let finished = playback.cursor <= target as f32;
+    let finished = playback.elapsed >= playback.duration;
+    let progress = if finished || playback.duration == 0.0 {
+        1.0
+    } else {
+        rewind_progress(playback.elapsed / playback.duration)
+    };
+    let cursor = playback.start as f32 - (playback.start - target) as f32 * progress;
+    let index = (cursor.round() as usize).clamp(target, playback.start);
     if playback.last_index == Some(index) && !finished {
         return;
     }
@@ -478,9 +558,28 @@ pub(super) fn render_dying_snapshots(
 mod tests {
     use super::*;
     #[test]
+    fn rewind_brakes_to_zero_and_recovery_eases_to_full_speed() {
+        assert_eq!(rewind_progress(0.0), 0.0);
+        assert!((rewind_progress(1.0) - 1.0).abs() < 0.00001);
+        let early = rewind_progress(0.2) - rewind_progress(0.1);
+        let late = rewind_progress(1.0) - rewind_progress(0.9);
+        assert!(late < early * 0.20);
+        let mut ramp = RecoveryRamp::default();
+        ramp.start();
+        assert_eq!(ramp.speed(), 0.0);
+        ramp.advance(0.1);
+        assert!(ramp.speed() > 0.0 && ramp.speed() < 0.25);
+        ramp.advance(0.1);
+        assert!((ramp.speed() - 0.5).abs() < 0.00001);
+        ramp.advance(0.2);
+        assert_eq!(ramp.speed(), 1.0);
+    }
+
+    #[test]
     fn history_has_three_seconds_at_sixty_hertz() {
         assert_eq!(REWIND_TICKS as f32 / SAMPLE_RATE, 3.0);
         assert_eq!(3.0 / PLAYBACK_SPEED, 0.6);
+        assert!((playback_duration(REWIND_TICKS) - 0.706).abs() < 0.002);
     }
 
     #[test]
@@ -489,6 +588,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Scoreboard>()
             .init_resource::<RewindHistory>()
+            .init_resource::<RecoveryRamp>()
             .init_resource::<HeartClock>()
             .init_resource::<OrbitClock>()
             .init_resource::<Terrain>()
@@ -516,7 +616,7 @@ mod tests {
             // Rendering can have very uneven frame times. Advance real time,
             // not the paused virtual game clock.
             app.update();
-            for dt in [0.09, 0.21, 0.12, 0.181] {
+            for dt in [0.09, 0.21, 0.12, 0.19, 0.10] {
                 app.world_mut()
                     .resource_mut::<Time<Real>>()
                     .advance_by(std::time::Duration::from_secs_f32(dt));
@@ -591,6 +691,7 @@ mod tests {
         }
         app.init_resource::<Scoreboard>()
             .init_resource::<RewindHistory>()
+            .init_resource::<RecoveryRamp>()
             .init_resource::<HeartClock>()
             .init_resource::<OrbitClock>()
             .init_resource::<Terrain>()
@@ -621,6 +722,9 @@ mod tests {
         });
         let mut late_bot = SnakeState::initial(Some(3), Vec3::NEG_Z, Vec3::X);
         late_bot.life_id = 12345;
+        late_bot.boost = 0.7;
+        late_bot.bot_boost_remaining = 0.25;
+        late_bot.bot_boost_cooldown = 1.5;
         let mut fatal = old.clone();
         fatal.elements = vec![SnakeElement {
             normal: Vec3::Z,
@@ -639,6 +743,8 @@ mod tests {
             boost: 0.0,
             bot_curvature: 0.0,
             bot_rethink: 0.0,
+            bot_boost_remaining: 0.0,
+            bot_boost_cooldown: 0.0,
             body_mesh: Handle::default(),
             head_visual: Entity::PLACEHOLDER,
             tail_visual: Entity::PLACEHOLDER,
@@ -718,7 +824,13 @@ mod tests {
         {
             let world = app.world_mut();
             let mut snakes = world.query::<&Snake>();
-            assert!(snakes.iter(world).any(|s| s.bot == Some(3)));
+            let bot = snakes
+                .iter(world)
+                .find(|s| s.bot == Some(3))
+                .expect("restored bot");
+            assert_eq!(bot.boost, 0.7);
+            assert_eq!(bot.bot_boost_remaining, 0.25);
+            assert_eq!(bot.bot_boost_cooldown, 1.5);
         }
         // Advance the animation by enough real time to reach the oldest frame.
         app.world_mut()

@@ -5,7 +5,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 
-use super::{ai::choose_curvature, collision::Body, food::Food, Snake, SnakeElement};
+use super::{ai::choose_action, collision::Body, food::Food, Snake, SnakeElement};
 
 // Curvature is inverse turn radius in world units. The player can now
 // turn 1.5 times as sharply without changing forward speed.
@@ -57,24 +57,38 @@ pub fn move_snakes(
     for (entity, mut snake) in snakes_query.iter_mut() {
         let (curvature, speed_multiplier) = if snake.bot.is_some() {
             snake.bot_rethink -= dt;
+            snake.bot_boost_remaining = (snake.bot_boost_remaining - dt).max(0.0);
+            snake.bot_boost_cooldown = (snake.bot_boost_cooldown - dt).max(0.0);
             if snake.bot_rethink <= 0.0 {
                 let body = bodies
                     .iter()
                     .find(|body| body.entity == entity)
                     .expect("snapshot for each snake");
-                snake.bot_curvature = choose_curvature(body, &bodies, &fruit);
+                let decision = choose_action(body, &bodies, &fruit);
+                snake.bot_curvature = decision.curvature;
+                // At most occasional short sprints, never blindly rush a
+                // distant fruit or drive into a blocked runway.
+                if !decision.boost_approach {
+                    snake.bot_boost_remaining = 0.0;
+                } else if snake.bot_boost_remaining <= 0.0 && snake.bot_boost_cooldown <= 0.0 {
+                    snake.bot_boost_remaining = 0.40;
+                    snake.bot_boost_cooldown = 2.0 + (snake.bot.unwrap_or(0) % 4) as f32 * 0.20;
+                }
                 snake.bot_rethink = 0.10;
             }
-            (snake.bot_curvature, 1.0)
+            (
+                snake.bot_curvature,
+                if snake.bot_boost_remaining > 0.0 {
+                    2.0
+                } else {
+                    1.0
+                },
+            )
         } else {
             (curvature, speed_multiplier)
         };
         let movement = speed_multiplier * snake.speed * time.delta_secs();
-        snake.boost = super::boost::blend_boost(
-            snake.boost,
-            snake.bot.is_none() && speed_multiplier > 1.0,
-            dt,
-        );
+        snake.boost = super::boost::blend_boost(snake.boost, speed_multiplier > 1.0, dt);
         snake.advance_digestion(dt);
         // Adjust head
         if let Some(head) = snake.elements.last_mut() {
