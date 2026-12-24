@@ -314,12 +314,14 @@ fn grass_mesh(terrain: &Terrain) -> Mesh {
 pub(super) struct CameraRig {
     normal: Vec3,
     up: Vec3,
+    settled: bool,
 }
 impl Default for CameraRig {
     fn default() -> Self {
         Self {
             normal: Vec3::Z,
             up: Vec3::X,
+            settled: false,
         }
     }
 }
@@ -333,11 +335,17 @@ pub(super) fn follow_player(
     orbit: Res<OrbitClock>,
     terrain: Res<Terrain>,
     state: Res<State<crate::snake::GameState>>,
+    history: Res<super::rewind::RewindHistory>,
     mut rig: Local<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
     mut sun: Single<(&mut Sun, &mut Visibility)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let settling = history.settling();
+    if settling && rig.settled {
+        return;
+    }
+    rig.settled = settling;
     let player = snakes.iter().find(|s| s.bot.is_none()).or_else(|| {
         dying
             .iter()
@@ -351,9 +359,9 @@ pub(super) fn follow_player(
     let old_normal = rig.normal;
     let dt = time.delta_secs().min(0.25);
     // Snap only after a far-away round restart, otherwise track smoothly.
-    let snap = old_normal.dot(head) < 0.5;
+    let snap = settling || old_normal.dot(head) < 0.5;
     let rate = if *state.get() == crate::snake::GameState::Rewinding {
-        4.0
+        super::rewind::PLAYBACK_SPEED
     } else {
         1.0
     };

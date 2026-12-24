@@ -70,6 +70,11 @@ pub fn move_snakes(
             (curvature, speed_multiplier)
         };
         let movement = speed_multiplier * snake.speed * time.delta_secs();
+        snake.boost = super::boost::blend_boost(
+            snake.boost,
+            snake.bot.is_none() && speed_multiplier > 1.0,
+            dt,
+        );
         snake.advance_digestion(dt);
         // Adjust head
         if let Some(head) = snake.elements.last_mut() {

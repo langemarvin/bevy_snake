@@ -1,4 +1,5 @@
 mod ai;
+mod boost;
 mod collision;
 mod death;
 mod digestion;
@@ -71,6 +72,7 @@ impl Plugin for InGamePlugin {
                 update_meshes,
                 rewind::render_dying_snapshots,
                 render::update_celestial,
+                boost::update_boost_fx,
                 render::follow_player,
             )
                 .chain()
@@ -81,9 +83,11 @@ impl Plugin for InGamePlugin {
             Update,
             (
                 rewind::play_rewind,
+                rewind::update_rewind_label,
                 update_meshes,
                 rewind::render_dying_snapshots,
                 render::update_celestial,
+                boost::update_boost_fx,
                 render::follow_player,
             )
                 .chain()
@@ -109,6 +113,7 @@ pub struct Snake {
     pub(self) width: f32,
     pub(self) change_length: f32,
     pub(self) digesting: Vec<digestion::DigestingFruit>,
+    pub(self) boost: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -339,6 +344,7 @@ fn spawn_snake_snapshot(
         width: state.width,
         change_length: state.change_length,
         digesting: state.digesting.clone(),
+        boost: state.boost,
     };
     if let Some((elapsed, spawned_drops)) = state.death {
         entity.insert(DyingSnake::with_progress(snake, elapsed, spawned_drops));
@@ -346,6 +352,10 @@ fn spawn_snake_snapshot(
         entity.insert(snake);
     }
     entity.add_children(&[head_visual, tail_visual]);
+    if bot.is_none() {
+        let owner = entity.id();
+        boost::spawn_speed_trail(commands, meshes, materials, owner);
+    }
 }
 
 pub fn teardown(
@@ -417,6 +427,30 @@ mod tests {
                 .expect("player spawn")
                 .0
         };
+        // W triggers the effect through the actual fixed movement schedule,
+        // and releasing it fades the glow and ribbons without changing physics.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        for _ in 0..4 {
+            app.update();
+        }
+        let boosted = app.world().get::<Snake>(player).unwrap().boost;
+        assert!(boosted > 0.4);
+        {
+            let world = app.world_mut();
+            let mut trails =
+                world.query_filtered::<(&Visibility, &Mesh3d), With<boost::BoostTrail>>();
+            let (visibility, mesh) = trails.single(world).unwrap();
+            assert_eq!(*visibility, Visibility::Visible);
+            let assets = world.resource::<Assets<Mesh>>();
+            assert!(assets.get(&mesh.0).unwrap().count_vertices() > 3);
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyW);
+        app.update();
+        assert!(app.world().get::<Snake>(player).unwrap().boost < boosted);
         let before = app.world().resource::<planet::OrbitClock>().elapsed;
         app.world_mut().resource_mut::<Scoreboard>().hearts = 1;
         app.world_mut().get_mut::<Snake>(player).unwrap().elements = vec![SnakeElement {
@@ -438,12 +472,28 @@ mod tests {
         );
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
         assert_eq!(app.world().resource::<Scoreboard>().hearts, 0);
-        for _ in 0..20 {
+        let mut frozen_frames = 0;
+        let mut frozen_time = None;
+        let mut frozen_camera = None;
+        for _ in 0..60 {
             app.update();
             if *app.world().resource::<State<GameState>>().get() == GameState::InGame {
                 break;
             }
+            if app.world().resource::<RewindHistory>().settling() {
+                let elapsed = app.world().resource::<planet::OrbitClock>().elapsed;
+                assert_eq!(*frozen_time.get_or_insert(elapsed), elapsed);
+                let world = app.world_mut();
+                let mut cameras = world.query_filtered::<&Transform, With<Camera3d>>();
+                let camera = *cameras.single(world).unwrap();
+                assert_eq!(*frozen_camera.get_or_insert(camera), camera);
+                frozen_frames += 1;
+            }
         }
+        assert!(
+            frozen_frames >= 29,
+            "the world must stay frozen about half a second"
+        );
         assert_eq!(
             *app.world().resource::<State<GameState>>().get(),
             GameState::InGame
@@ -511,6 +561,7 @@ mod tests {
             width: BOT_WIDTH,
             change_length: 0.0,
             digesting: Vec::new(),
+            boost: 0.0,
         }
     }
 

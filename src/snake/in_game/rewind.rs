@@ -16,14 +16,12 @@ use super::{
     spawn_snake_snapshot, Snake, SnakeElement, BOT_LENGTH, BOT_WIDTH,
 };
 
-// Every physics tick, rather than one frame in three. Rewind playback at
-// 4x can now select a snapshot within 16.7ms of its target.
+// Keep three rewinds' worth of history at the actual physics rate.
 const SAMPLE_RATE: f32 = 60.0;
-const REWIND_TICKS: usize = 300; // 5 seconds.
-                                 // Keep older history so a second heart can still rewind the full five
-                                 // seconds immediately after a first rewind. The discarded future is removed.
+const REWIND_TICKS: usize = 180; // 3 seconds.
 const FRAME_COUNT: usize = 3 * REWIND_TICKS + 1;
-const PLAYBACK_SPEED: f32 = 4.0;
+pub(super) const PLAYBACK_SPEED: f32 = 5.0;
+const SETTLE_SECONDS: f32 = 0.5;
 
 #[derive(Clone, Debug)]
 pub(super) struct SnakeState {
@@ -34,6 +32,7 @@ pub(super) struct SnakeState {
     pub width: f32,
     pub change_length: f32,
     pub digesting: Vec<DigestingFruit>,
+    pub boost: f32,
     pub bot_curvature: f32,
     pub bot_rethink: f32,
     pub death: Option<(f32, bool)>,
@@ -56,6 +55,7 @@ impl SnakeState {
             width: BOT_WIDTH,
             change_length: 0.0,
             digesting: Vec::new(),
+            boost: 0.0,
             bot_curvature: 0.0,
             bot_rethink: 0.0,
             death: None,
@@ -71,6 +71,7 @@ impl SnakeState {
             width: snake.width,
             change_length: snake.change_length,
             digesting: snake.digesting.clone(),
+            boost: snake.boost,
             bot_curvature: snake.bot_curvature,
             bot_rethink: snake.bot_rethink,
             death,
@@ -84,6 +85,7 @@ impl SnakeState {
         snake.width = self.width;
         snake.change_length = self.change_length;
         snake.digesting.clone_from(&self.digesting);
+        snake.boost = self.boost;
         snake.bot_curvature = self.bot_curvature;
         snake.bot_rethink = self.bot_rethink;
     }
@@ -112,6 +114,7 @@ struct Playback {
     cursor: f32,
     last_index: Option<usize>,
     target: usize,
+    settle_remaining: Option<f32>,
 }
 
 #[derive(Resource, Default)]
@@ -131,11 +134,17 @@ impl RewindHistory {
             cursor: (self.frames.len() - 1) as f32,
             last_index: None,
             target: (self.frames.len() - 1).saturating_sub(REWIND_TICKS),
+            settle_remaining: None,
         });
         true
     }
     pub fn rewinding(&self) -> bool {
         self.playback.is_some()
+    }
+    pub fn settling(&self) -> bool {
+        self.playback
+            .as_ref()
+            .is_some_and(|p| p.settle_remaining.is_some())
     }
     pub fn reset(&mut self) {
         *self = Self::default();
@@ -245,6 +254,16 @@ pub(super) fn play_rewind(
     let Some(playback) = history.playback.as_mut() else {
         return;
     };
+    // The safe frame has already been applied. Do not advance any simulation
+    // or re-apply history during the half-second orientation pause.
+    if let Some(remaining) = playback.settle_remaining.as_mut() {
+        *remaining -= time.delta_secs();
+        if *remaining <= 0.00001 {
+            history.playback = None;
+            next_state.set(GameState::InGame);
+        }
+        return;
+    }
     let target = playback.target;
     // Playback is driven by real time while Bevy's virtual gameplay time
     // remains paused; no bots move, food spawns or collisions occur.
@@ -413,8 +432,30 @@ pub(super) fn play_rewind(
         frame.heart_remaining = clock.remaining;
         history.frames.truncate(target + 1);
         *history.frames.back_mut().expect("rewind target retained") = frame;
-        history.playback = None;
-        next_state.set(GameState::InGame);
+        history
+            .playback
+            .as_mut()
+            .expect("playback active")
+            .settle_remaining = Some(SETTLE_SECONDS);
+    }
+}
+
+pub(super) fn update_rewind_label(
+    history: Res<RewindHistory>,
+    labels: Query<&Children, With<crate::snake::hud::RewindLabel>>,
+    mut texts: Query<&mut Text>,
+) {
+    if !history.settling() {
+        return;
+    }
+    for children in &labels {
+        for child in children.iter() {
+            if let Ok(mut text) = texts.get_mut(child) {
+                if text.0 != "READY" {
+                    text.0 = "READY".into();
+                }
+            }
+        }
     }
 }
 
@@ -437,9 +478,9 @@ pub(super) fn render_dying_snapshots(
 mod tests {
     use super::*;
     #[test]
-    fn history_has_five_seconds_at_sixty_hertz() {
-        assert_eq!(REWIND_TICKS as f32 / SAMPLE_RATE, 5.0);
-        assert_eq!(5.0 / PLAYBACK_SPEED, 1.25);
+    fn history_has_three_seconds_at_sixty_hertz() {
+        assert_eq!(REWIND_TICKS as f32 / SAMPLE_RATE, 3.0);
+        assert_eq!(3.0 / PLAYBACK_SPEED, 0.6);
     }
 
     #[test]
@@ -475,12 +516,28 @@ mod tests {
             // Rendering can have very uneven frame times. Advance real time,
             // not the paused virtual game clock.
             app.update();
-            for dt in [0.09, 0.21, 0.12, 0.24, 0.18, 0.18, 0.24] {
+            for dt in [0.09, 0.21, 0.12, 0.181] {
                 app.world_mut()
                     .resource_mut::<Time<Real>>()
                     .advance_by(std::time::Duration::from_secs_f32(dt));
                 app.update();
             }
+            assert!(app.world().resource::<RewindHistory>().settling());
+            let frozen_score = app.world().resource::<Scoreboard>().score;
+            let frozen_time = app.world().resource::<OrbitClock>().elapsed;
+            for dt in [0.12, 0.18, 0.19] {
+                app.world_mut()
+                    .resource_mut::<Time<Real>>()
+                    .advance_by(std::time::Duration::from_secs_f32(dt));
+                app.update();
+                assert!(app.world().resource::<RewindHistory>().settling());
+                assert_eq!(app.world().resource::<Scoreboard>().score, frozen_score);
+                assert_eq!(app.world().resource::<OrbitClock>().elapsed, frozen_time);
+            }
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_secs_f32(0.011));
+            app.update();
             assert!(!app.world().resource::<RewindHistory>().rewinding());
         };
         rewind(&mut app);
@@ -490,7 +547,7 @@ mod tests {
             app.world().resource::<RewindHistory>().frames.len(),
             first + 1
         );
-        assert_eq!(app.world().resource::<OrbitClock>().elapsed, 10.0);
+        assert_eq!(app.world().resource::<OrbitClock>().elapsed, 6.0);
         rewind(&mut app);
         let second = first - REWIND_TICKS;
         assert_eq!(app.world().resource::<Scoreboard>().score, second as u32);
@@ -498,7 +555,7 @@ mod tests {
             app.world().resource::<RewindHistory>().frames.len(),
             second + 1
         );
-        assert_eq!(app.world().resource::<OrbitClock>().elapsed, 5.0);
+        assert_eq!(app.world().resource::<OrbitClock>().elapsed, 3.0);
     }
 
     #[test]
@@ -556,6 +613,7 @@ mod tests {
 
         let mut old = SnakeState::initial(None, Vec3::Z, Vec3::X);
         old.life_id = 55;
+        old.boost = 0.62;
         old.digesting.push(DigestingFruit {
             distance_from_head: 0.31,
             radius: 0.09,
@@ -578,6 +636,7 @@ mod tests {
             width: 0.05,
             change_length: 0.0,
             digesting: Vec::new(),
+            boost: 0.0,
             bot_curvature: 0.0,
             bot_rethink: 0.0,
             body_mesh: Handle::default(),
@@ -671,9 +730,10 @@ mod tests {
         let restored = app.world().get::<Snake>(player).unwrap();
         assert_eq!(restored.digesting.len(), 1);
         assert_eq!(restored.digesting[0].distance_from_head, 0.31);
+        assert_eq!(restored.boost, 0.62);
         assert_eq!(app.world().resource::<Scoreboard>().hearts, 0);
         assert_eq!(app.world().resource::<HeartClock>().remaining, 18.0);
-        assert!(!app.world().resource::<RewindHistory>().rewinding());
+        assert!(app.world().resource::<RewindHistory>().settling());
         let world = app.world_mut();
         let mut snakes = world.query::<&Snake>();
         assert!(!snakes.iter(world).any(|s| s.bot == Some(3)));

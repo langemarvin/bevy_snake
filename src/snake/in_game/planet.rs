@@ -7,10 +7,10 @@ pub(crate) const GLOBE_RADIUS: f32 = 2.2;
 // smaller ridges, with no latitude/longitude seams. The gradient gives the
 // actual ground normal, so terrain shading and crawling agree.
 const TERRAIN_WAVES: [(Vec3, f32, f32); 4] = [
-    (Vec3::new(4.1, 2.8, -3.2), 0.7, 0.095),
-    (Vec3::new(-7.3, 5.2, 4.1), 2.1, 0.052),
-    (Vec3::new(11.0, -8.2, 6.7), 1.4, 0.023),
-    (Vec3::new(-15.3, -9.1, 12.6), 0.2, 0.010),
+    (Vec3::new(4.1, 2.8, -3.2), 0.7, 0.052),
+    (Vec3::new(-7.3, 5.2, 4.1), 2.1, 0.029),
+    (Vec3::new(11.0, -8.2, 6.7), 1.4, 0.013),
+    (Vec3::new(-15.3, -9.1, 12.6), 0.2, 0.006),
 ];
 
 #[derive(Resource, Clone, Debug)]
@@ -229,11 +229,11 @@ mod tests {
                 max = max.max(r);
                 assert!(up.is_finite() && forward.is_finite());
                 assert!(up.dot(forward).abs() < 0.0001);
-                assert!(up.dot(n) > 0.85);
-                assert!((r - GLOBE_RADIUS).abs() < 0.20);
+                assert!(up.dot(n) > 0.92);
+                assert!((r - GLOBE_RADIUS).abs() < 0.12);
             }
         }
-        assert!(max - min > 0.20);
+        assert!(max - min > 0.10 && max - min < 0.20);
         let again = Terrain::from_seed(42);
         let other = Terrain::from_seed(43);
         assert_eq!(terrain.radius(Vec3::Z), again.radius(Vec3::Z));
