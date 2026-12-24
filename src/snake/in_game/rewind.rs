@@ -15,9 +15,13 @@ use super::{
     spawn_snake_snapshot, Snake, SnakeElement, BOT_LENGTH, BOT_WIDTH,
 };
 
-const SAMPLE_TICKS: usize = 3; // 60 Hz simulation -> 20 Hz snapshots.
-const SAMPLE_RATE: f32 = 20.0;
-const FRAME_COUNT: usize = 101; // 100 intervals = 5 seconds.
+// Every physics tick, rather than one frame in three. Rewind playback at
+// 4x can now select a snapshot within 16.7ms of its target.
+const SAMPLE_RATE: f32 = 60.0;
+const REWIND_TICKS: usize = 300; // 5 seconds.
+                                 // Keep older history so a second heart can still rewind the full five
+                                 // seconds immediately after a first rewind. The discarded future is removed.
+const FRAME_COUNT: usize = 3 * REWIND_TICKS + 1;
 const PLAYBACK_SPEED: f32 = 4.0;
 
 #[derive(Clone, Debug)]
@@ -94,6 +98,7 @@ struct PickupState {
 struct Frame {
     score: u32,
     orbit_elapsed: f32,
+    heart_remaining: f32,
     snakes: Vec<SnakeState>,
     pickups: Vec<PickupState>,
 }
@@ -101,12 +106,12 @@ struct Frame {
 struct Playback {
     cursor: f32,
     last_index: Option<usize>,
+    target: usize,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct RewindHistory {
     frames: VecDeque<Frame>,
-    ticks: usize,
     playback: Option<Playback>,
     pub claimed_hearts: HashSet<u64>,
     pub rewarded_kills: HashSet<u64>,
@@ -120,6 +125,7 @@ impl RewindHistory {
         self.playback = Some(Playback {
             cursor: (self.frames.len() - 1) as f32,
             last_index: None,
+            target: (self.frames.len() - 1).saturating_sub(REWIND_TICKS),
         });
         true
     }
@@ -129,6 +135,10 @@ impl RewindHistory {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+}
+
+pub(super) fn simulation_running(history: Res<RewindHistory>) -> bool {
+    !history.rewinding()
 }
 
 type SnakeQuery<'w, 's> = Query<
@@ -165,6 +175,7 @@ pub(super) fn record_history(
     mut history: ResMut<RewindHistory>,
     scoreboard: Res<Scoreboard>,
     orbit: Res<OrbitClock>,
+    clock: Res<HeartClock>,
     snakes: SnakeQuery,
     pickups: PickupQuery,
 ) {
@@ -175,14 +186,10 @@ pub(super) fn record_history(
     {
         return;
     }
-    history.ticks += 1;
-    if !history.frames.is_empty() && history.ticks < SAMPLE_TICKS {
-        return;
-    }
-    history.ticks = 0;
     let frame = Frame {
         score: scoreboard.score,
         orbit_elapsed: orbit.elapsed,
+        heart_remaining: clock.remaining,
         snakes: snakes
             .iter()
             .filter_map(|(_, snake, dying)| {
@@ -232,14 +239,16 @@ pub(super) fn play_rewind(
     let Some(playback) = history.playback.as_mut() else {
         return;
     };
+    let target = playback.target;
     // Playback is driven by real time while Bevy's virtual gameplay time
     // remains paused; no bots move, food spawns or collisions occur.
     if playback.last_index.is_some() {
-        playback.cursor =
-            (playback.cursor - time.delta_secs().min(0.25) * SAMPLE_RATE * PLAYBACK_SPEED).max(0.0);
+        playback.cursor = (playback.cursor
+            - time.delta_secs().min(0.25) * SAMPLE_RATE * PLAYBACK_SPEED)
+            .max(target as f32);
     }
-    let index = playback.cursor.floor() as usize;
-    let finished = playback.cursor <= 0.0;
+    let index = playback.cursor.round() as usize;
+    let finished = playback.cursor <= target as f32;
     if playback.last_index == Some(index) && !finished {
         return;
     }
@@ -382,14 +391,21 @@ pub(super) fn play_rewind(
     // spent heart is deliberately not restored.
     scoreboard.score = frame.score;
     orbit.elapsed = frame.orbit_elapsed;
+    clock.remaining = frame.heart_remaining;
 
     if finished {
-        let frame = frame.clone();
-        history.frames.clear();
-        history.frames.push_back(frame);
-        history.ticks = 0;
+        // Retain the restored snapshot as the beginning of the new timeline.
+        // Never preserve pickups that were deliberately consumed forever.
+        let mut frame = frame.clone();
+        let before = frame.pickups.len();
+        frame.pickups.retain(|p| allowed(p));
+        if frame.pickups.len() != before {
+            clock.remaining = clock.remaining.max(12.0);
+        }
+        frame.heart_remaining = clock.remaining;
+        history.frames.truncate(target + 1);
+        *history.frames.back_mut().expect("rewind target retained") = frame;
         history.playback = None;
-        clock.remaining = clock.remaining.max(12.0);
         next_state.set(GameState::InGame);
     }
 }
@@ -412,9 +428,67 @@ pub(super) fn render_dying_snapshots(
 mod tests {
     use super::*;
     #[test]
-    fn history_has_five_seconds_at_twenty_hertz() {
-        assert_eq!((FRAME_COUNT - 1) as f32 / SAMPLE_RATE, 5.0);
+    fn history_has_five_seconds_at_sixty_hertz() {
+        assert_eq!(REWIND_TICKS as f32 / SAMPLE_RATE, 5.0);
         assert_eq!(5.0 / PLAYBACK_SPEED, 1.25);
+    }
+
+    #[test]
+    fn second_rewind_preserves_earlier_history_and_discards_the_future() {
+        use super::super::food::setup_food_assets;
+        let mut app = App::new();
+        app.init_resource::<Scoreboard>()
+            .init_resource::<RewindHistory>()
+            .init_resource::<HeartClock>()
+            .init_resource::<OrbitClock>()
+            .init_resource::<NextState<GameState>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, setup_food_assets)
+            .add_systems(Update, play_rewind);
+        {
+            let mut h = app.world_mut().resource_mut::<RewindHistory>();
+            for tick in 0..FRAME_COUNT {
+                let score = tick as u32;
+                h.frames.push_back(Frame {
+                    score,
+                    orbit_elapsed: tick as f32 / SAMPLE_RATE,
+                    heart_remaining: 18.0,
+                    snakes: vec![],
+                    pickups: vec![],
+                });
+            }
+        }
+        let rewind = |app: &mut App| {
+            assert!(app.world_mut().resource_mut::<RewindHistory>().begin());
+            // Rendering can have very uneven frame times. Advance real time,
+            // not the paused virtual game clock.
+            app.update();
+            for dt in [0.09, 0.21, 0.12, 0.24, 0.18, 0.18, 0.24] {
+                app.world_mut()
+                    .resource_mut::<Time<Real>>()
+                    .advance_by(std::time::Duration::from_secs_f32(dt));
+                app.update();
+            }
+            assert!(!app.world().resource::<RewindHistory>().rewinding());
+        };
+        rewind(&mut app);
+        let first = FRAME_COUNT - 1 - REWIND_TICKS;
+        assert_eq!(app.world().resource::<Scoreboard>().score, first as u32);
+        assert_eq!(
+            app.world().resource::<RewindHistory>().frames.len(),
+            first + 1
+        );
+        assert_eq!(app.world().resource::<OrbitClock>().elapsed, 10.0);
+        rewind(&mut app);
+        let second = first - REWIND_TICKS;
+        assert_eq!(app.world().resource::<Scoreboard>().score, second as u32);
+        assert_eq!(
+            app.world().resource::<RewindHistory>().frames.len(),
+            second + 1
+        );
+        assert_eq!(app.world().resource::<OrbitClock>().elapsed, 5.0);
     }
 
     #[test]
@@ -425,6 +499,7 @@ mod tests {
         let frame = Frame {
             score: 12,
             orbit_elapsed: 20.0,
+            heart_remaining: 18.0,
             snakes: vec![],
             pickups: vec![],
         };
@@ -442,6 +517,11 @@ mod tests {
         };
         use crate::snake::hud::PickupCollected;
         let mut app = App::new();
+        #[derive(Resource, Default)]
+        struct PostCollisionTicks(u32);
+        fn count_tick(mut ticks: ResMut<PostCollisionTicks>) {
+            ticks.0 += 1;
+        }
         app.init_resource::<Scoreboard>()
             .init_resource::<RewindHistory>()
             .init_resource::<HeartClock>()
@@ -450,12 +530,23 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<PostCollisionTicks>()
             .add_message::<PickupCollected>()
             .add_systems(Startup, setup_food_assets)
-            .add_systems(Update, (check_collisions, play_rewind).chain());
+            .add_systems(
+                Update,
+                (
+                    check_collisions.run_if(simulation_running),
+                    count_tick.run_if(simulation_running),
+                    play_rewind,
+                )
+                    .chain(),
+            );
 
         let mut old = SnakeState::initial(None, Vec3::Z, Vec3::X);
         old.life_id = 55;
+        let mut late_bot = SnakeState::initial(Some(3), Vec3::NEG_Z, Vec3::X);
+        late_bot.life_id = 12345;
         let mut fatal = old.clone();
         fatal.elements = vec![SnakeElement {
             normal: Vec3::Z,
@@ -494,6 +585,19 @@ mod tests {
             pending: None,
             heart: None,
         };
+        let pending_apple = PickupState {
+            id: 101,
+            visual: apple.visual,
+            transform: Transform::from_translation(Vec3::NEG_Y * GLOBE_RADIUS),
+            food: None,
+            pending: Some(PendingFood {
+                food: apple.food.unwrap(),
+                elapsed: 0.12,
+                delay: 0.05,
+                angle: 0.3,
+            }),
+            heart: None,
+        };
         let claimed = PickupState {
             id: 100,
             visual: PickupVisual {
@@ -513,13 +617,15 @@ mod tests {
             h.frames.push_back(Frame {
                 score: 12,
                 orbit_elapsed: 20.0,
+                heart_remaining: 18.0,
                 snakes: vec![old.clone()],
-                pickups: vec![apple, claimed],
+                pickups: vec![apple, pending_apple, claimed],
             });
             h.frames.push_back(Frame {
                 score: 22,
                 orbit_elapsed: 25.0,
-                snakes: vec![old],
+                heart_remaining: 18.0,
+                snakes: vec![old, late_bot],
                 pickups: vec![],
             });
         }
@@ -531,7 +637,13 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Scoreboard>().hearts, 0);
         assert!(app.world().resource::<RewindHistory>().rewinding());
+        assert_eq!(app.world().resource::<PostCollisionTicks>().0, 0);
         assert!(app.world().get::<Snake>(player).is_some());
+        {
+            let world = app.world_mut();
+            let mut snakes = world.query::<&Snake>();
+            assert!(snakes.iter(world).any(|s| s.bot == Some(3)));
+        }
         // Advance the animation by enough real time to reach the oldest frame.
         app.world_mut()
             .resource_mut::<Time<Real>>()
@@ -540,10 +652,20 @@ mod tests {
         assert_eq!(app.world().resource::<Scoreboard>().score, 12);
         assert_eq!(app.world().resource::<OrbitClock>().elapsed, 20.0);
         assert_eq!(app.world().resource::<Scoreboard>().hearts, 0);
+        assert_eq!(app.world().resource::<HeartClock>().remaining, 18.0);
         assert!(!app.world().resource::<RewindHistory>().rewinding());
         let world = app.world_mut();
+        let mut snakes = world.query::<&Snake>();
+        assert!(!snakes.iter(world).any(|s| s.bot == Some(3)));
         let mut apples = world.query::<(&PickupId, &Food)>();
         assert!(apples.iter(world).any(|(id, _)| id.0 == 99));
+        let mut pending = world.query::<(&PickupId, &PendingFood, Option<&Food>)>();
+        let drop = pending
+            .iter(world)
+            .find(|(id, _, _)| id.0 == 101)
+            .expect("pending apple restored");
+        assert_eq!(drop.1.elapsed, 0.12);
+        assert!(drop.2.is_none());
         let mut hearts = world.query::<&Heart>();
         assert_eq!(hearts.iter(world).count(), 0);
     }

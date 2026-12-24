@@ -1,11 +1,10 @@
-use bevy::{prelude::*, time::Virtual};
+use bevy::{prelude::*, time::Fixed};
 
 use crate::snake::GameState;
 
 use super::{
     food::{spawn_apple, Food, FoodAssets, Heart, PendingFood, MAX_TOTAL_FOOD},
     planet::{distance, orientation, tangent, GLOBE_RADIUS},
-    render::update_snake_visual,
     Snake,
 };
 
@@ -43,22 +42,13 @@ impl DyingSnake {
 
 pub(super) fn animate_deaths(
     mut commands: Commands,
-    time: Res<Time<Virtual>>,
+    time: Res<Time<Fixed>>,
     mut next_state: ResMut<NextState<GameState>>,
-    mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<FoodAssets>,
     mut dying: Query<(Entity, &mut DyingSnake)>,
-    mut params: ParamSet<(
-        Query<&Transform, Or<(With<Food>, With<PendingFood>, With<Heart>)>>,
-        Query<&mut Transform, Without<Snake>>,
-    )>,
+    pickups: Query<&Transform, Or<(With<Food>, With<PendingFood>, With<Heart>)>>,
 ) {
-    let mut occupied: Vec<Vec3> = params
-        .p0()
-        .iter()
-        .map(|t| t.translation.normalize())
-        .collect();
-    let mut transforms = params.p1();
+    let mut occupied: Vec<Vec3> = pickups.iter().map(|t| t.translation.normalize()).collect();
     for (entity, mut death) in &mut dying {
         if !death.spawned_drops {
             death.spawned_drops = true;
@@ -98,8 +88,6 @@ pub(super) fn animate_deaths(
 
         death.elapsed += time.delta_secs();
         let progress = (death.elapsed / DEATH_DURATION).clamp(0.0, 1.0);
-        let radius = (death.snake.width * (1.0 - progress).powf(1.5)).max(0.001);
-        update_snake_visual(&death.snake, radius, &mut meshes, &mut transforms);
         if progress >= 1.0 {
             commands.entity(entity).despawn();
             if death.snake.bot.is_none() {

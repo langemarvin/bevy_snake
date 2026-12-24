@@ -200,7 +200,7 @@ pub(crate) fn show_rewind(mut commands: Commands, asset_server: Res<AssetServer>
             GlobalZIndex(20),
         ))
         .with_child((
-            Text::new("REWIND  •  5 SEC"),
+            Text::new("REWIND"),
             TextFont {
                 font: asset_server.load::<Font>("fonts/FiraSans-Bold.ttf").into(),
                 font_size: FontSize::Px(22.0),

@@ -30,7 +30,7 @@ pub struct Scoreboard {
 }
 impl Scoreboard {
     pub(crate) fn final_score(&self) -> u32 {
-        self.score.saturating_add(self.hearts.saturating_mul(10))
+        self.score
     }
 }
 
@@ -78,6 +78,15 @@ pub fn handle_core_input(
     mut keyboard_input: MessageReader<KeyboardInput>,
     #[cfg(not(target_arch = "wasm32"))] mut app_exit: MessageWriter<AppExit>,
 ) {
+    // A fatal fixed tick can request a transition before the state schedule runs.
+    // Do not let Escape overwrite it and strand the rewind in Pause.
+    if matches!(
+        *next_state,
+        NextState::Pending(GameState::Rewinding | GameState::GameOver)
+    ) {
+        keyboard_input.clear();
+        return;
+    }
     for event in keyboard_input.read() {
         let key_code = event.key_code;
         if event.state == ButtonState::Pressed {
@@ -146,14 +155,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn final_score_counts_only_remaining_hearts() {
+    fn final_score_counts_only_apples() {
         let mut score = Scoreboard {
             score: 23,
             hearts: 2,
         };
-        assert_eq!(score.final_score(), 43);
+        assert_eq!(score.final_score(), 23);
         score.hearts -= 1;
-        assert_eq!(score.final_score(), 33);
+        assert_eq!(score.final_score(), 23);
         score.hearts = 0;
         assert_eq!(score.final_score(), 23);
     }

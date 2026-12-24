@@ -47,10 +47,14 @@ impl Plugin for InGamePlugin {
                 planet::advance_orbits,
                 move_snakes,
                 check_collisions,
-                spawn_bots,
-                spawn_food,
-                spawn_rare_heart,
-                rewind::record_history,
+                // Conditions on the individual systems are checked AFTER collision
+                // detection, not just once at the beginning of the fixed tick.
+                animate_deaths.run_if(rewind::simulation_running),
+                animate_pending_food.run_if(rewind::simulation_running),
+                spawn_bots.run_if(rewind::simulation_running),
+                spawn_food.run_if(rewind::simulation_running),
+                spawn_rare_heart.run_if(rewind::simulation_running),
+                rewind::record_history.run_if(rewind::simulation_running),
             )
                 .chain()
                 .run_if(in_state(GameState::InGame))
@@ -60,13 +64,13 @@ impl Plugin for InGamePlugin {
             Update,
             (
                 update_meshes,
-                animate_deaths,
-                animate_pending_food,
+                rewind::render_dying_snapshots,
                 render::update_celestial,
                 render::follow_player,
             )
                 .chain()
-                .run_if(in_state(GameState::InGame)),
+                .run_if(in_state(GameState::InGame))
+                .run_if(rewind::simulation_running),
         );
         app.add_systems(
             Update,
@@ -161,7 +165,14 @@ fn object_glow(color: Color) -> LinearRgba {
     LinearRgba::new(c.red * 0.035, c.green * 0.035, c.blue * 0.035, 1.0)
 }
 
-const BOT_COUNT: usize = 3;
+const INITIAL_BOT_COUNT: usize = 3;
+const MAX_BOT_COUNT: usize = 10;
+const BOT_ADDITION_INTERVAL: f32 = 30.0;
+
+fn bot_target(elapsed: f32) -> usize {
+    INITIAL_BOT_COUNT
+        + ((elapsed / BOT_ADDITION_INTERVAL) as usize).min(MAX_BOT_COUNT - INITIAL_BOT_COUNT)
+}
 const BOT_LENGTH: f32 = 0.75;
 const BOT_WIDTH: f32 = 0.05;
 
@@ -170,11 +181,12 @@ fn spawn_bots(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     snakes: Query<(Entity, &Snake)>,
+    orbit: Res<planet::OrbitClock>,
     food: Query<&Transform, Or<(With<Food>, With<PendingFood>, With<Heart>)>>,
     dying: Query<&DyingSnake>,
 ) {
     // At most one spawn per simulation update: deferred spawns cannot overlap.
-    let Some(slot) = (0..BOT_COUNT).find(|slot| {
+    let Some(slot) = (0..bot_target(orbit.elapsed)).find(|slot| {
         !snakes.iter().any(|(_, s)| s.bot == Some(*slot))
             && !dying.iter().any(|d| d.snake.bot == Some(*slot))
     }) else {
@@ -236,7 +248,10 @@ fn spawn_snake_snapshot(
         None => (Color::srgb(0.07, 0.79, 0.63), Color::srgb(0.42, 1.0, 0.73)),
         Some(0) => (Color::srgb(0.13, 0.40, 0.92), Color::srgb(0.30, 0.68, 1.0)),
         Some(1) => (Color::srgb(0.77, 0.25, 0.82), Color::srgb(0.98, 0.52, 1.0)),
-        Some(_) => (Color::srgb(0.93, 0.48, 0.12), Color::srgb(1.0, 0.78, 0.26)),
+        Some(slot) => {
+            let hue = (slot as f32 * 137.508 + 25.0).rem_euclid(360.0);
+            (Color::hsl(hue, 0.78, 0.45), Color::hsl(hue, 0.90, 0.70))
+        }
     };
     let snake_mesh = meshes.add(Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -343,6 +358,96 @@ pub fn teardown(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn difficulty_increases_with_rewindable_time_and_caps_at_ten() {
+        assert_eq!(bot_target(0.0), 3);
+        assert_eq!(bot_target(29.99), 3);
+        assert_eq!(bot_target(30.0), 4);
+        assert_eq!(bot_target(120.0), 7);
+        assert_eq!(bot_target(210.0), 10);
+        assert_eq!(bot_target(900.0), 10);
+        assert_eq!(bot_target(26.0), 3);
+    }
+
+    #[test]
+    fn actual_game_schedule_survives_collision_rewind_and_resumes_once() {
+        use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy, window::PrimaryWindow};
+        use std::time::Duration;
+        // Real game schedule and ECS components, without opening a native window.
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin, InGamePlugin))
+            .init_state::<GameState>()
+            .init_resource::<Scoreboard>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Touches>()
+            .add_message::<crate::snake::hud::PickupCollected>()
+            .add_systems(Startup, crate::snake::setup)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                1.0 / 60.0,
+            )));
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.update();
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::InGame);
+        for _ in 0..6 {
+            app.update();
+        }
+        let player = {
+            let world = app.world_mut();
+            let mut query = world.query::<(Entity, &Snake)>();
+            query
+                .iter(world)
+                .find(|(_, s)| s.bot.is_none())
+                .expect("player spawn")
+                .0
+        };
+        let before = app.world().resource::<planet::OrbitClock>().elapsed;
+        app.world_mut().resource_mut::<Scoreboard>().hearts = 1;
+        app.world_mut().get_mut::<Snake>(player).unwrap().elements = vec![SnakeElement {
+            normal: Vec3::Z,
+            direction: Vec3::X,
+            curvature: 0.0,
+            length: std::f32::consts::TAU * planet::GLOBE_RADIUS,
+        }];
+        // The fatal tick does not record an unsafe frame or consume a second heart.
+        for _ in 0..3 {
+            app.update();
+            if *app.world().resource::<State<GameState>>().get() == GameState::Rewinding {
+                break;
+            }
+        }
+        assert_eq!(
+            *app.world().resource::<State<GameState>>().get(),
+            GameState::Rewinding
+        );
+        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert_eq!(app.world().resource::<Scoreboard>().hearts, 0);
+        for _ in 0..20 {
+            app.update();
+            if *app.world().resource::<State<GameState>>().get() == GameState::InGame {
+                break;
+            }
+        }
+        assert_eq!(
+            *app.world().resource::<State<GameState>>().get(),
+            GameState::InGame
+        );
+        assert!(!app.world().resource::<Time<Virtual>>().is_paused());
+        assert!(!app.world().resource::<RewindHistory>().rewinding());
+        assert!(app.world().resource::<planet::OrbitClock>().elapsed <= before);
+        assert!(app.world().get::<Snake>(player).is_some());
+        // The next actual simulation tick advances again.
+        let restored = app.world().resource::<planet::OrbitClock>().elapsed;
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().resource::<planet::OrbitClock>().elapsed > restored);
+        assert!(app.world().get::<Snake>(player).is_some());
+    }
 
     fn test_snake(bot: Option<usize>, head: Vec3, direction: Vec3) -> Snake {
         let (tail, tail_direction) = advance(head, direction, 0.0, -BOT_LENGTH);
@@ -459,7 +564,8 @@ mod tests {
             .init_resource::<NextState<GameState>>()
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<Time<Virtual>>()
+            .init_resource::<Time<Fixed>>()
+            .init_resource::<planet::OrbitClock>()
             .add_systems(Startup, setup_food_assets)
             .add_systems(
                 Update,
@@ -491,7 +597,7 @@ mod tests {
         let mut snakes = world.query::<&Snake>();
         assert!(!snakes.iter(world).any(|s| s.bot == Some(0)));
         world
-            .resource_mut::<Time<Virtual>>()
+            .resource_mut::<Time<Fixed>>()
             .advance_by(std::time::Duration::from_secs_f32(
                 death::DEATH_DURATION + 0.05,
             ));

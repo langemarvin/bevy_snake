@@ -24,7 +24,8 @@ impl OrbitClock {
     /// surface physics stays precise while the Earth travels around the sun.
     pub(crate) fn earth_in_solar_frame(&self) -> Vec3 {
         let start = sun_direction();
-        let angle = std::f32::consts::TAU * self.elapsed / EARTH_ORBIT_PERIOD;
+        let angle = std::f32::consts::TAU * self.elapsed.rem_euclid(EARTH_ORBIT_PERIOD)
+            / EARTH_ORBIT_PERIOD;
         Quat::from_axis_angle(tangent(start), angle) * (-start * SUN_DISTANCE)
     }
     pub(crate) fn sun_position(&self) -> Vec3 {
@@ -32,7 +33,8 @@ impl OrbitClock {
     }
     pub(crate) fn moon_in_solar_frame(&self) -> Vec3 {
         let start = -sun_direction();
-        let angle = std::f32::consts::TAU * self.elapsed / MOON_ORBIT_PERIOD;
+        let angle =
+            std::f32::consts::TAU * self.elapsed.rem_euclid(MOON_ORBIT_PERIOD) / MOON_ORBIT_PERIOD;
         self.earth_in_solar_frame()
             + Quat::from_axis_angle(tangent(start), angle) * (start * MOON_DISTANCE)
     }
@@ -50,7 +52,8 @@ pub(crate) enum CelestialRole {
 }
 
 pub(super) fn advance_orbits(time: Res<Time<Fixed>>, mut clock: ResMut<OrbitClock>) {
-    clock.elapsed = (clock.elapsed + time.delta_secs()).rem_euclid(EARTH_ORBIT_PERIOD);
+    // Keep monotonic gameplay time for difficulty and history. Only the orbital phase wraps.
+    clock.elapsed += time.delta_secs();
 }
 
 pub(crate) fn sun_direction() -> Vec3 {

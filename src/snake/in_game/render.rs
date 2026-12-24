@@ -262,6 +262,7 @@ pub(super) fn follow_player(
     dying: Query<&DyingSnake>,
     time: Res<Time<Real>>,
     orbit: Res<OrbitClock>,
+    state: Res<State<crate::snake::GameState>>,
     mut rig: Local<CameraRig>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<DirectionalLight>)>,
     mut sun: Single<(&mut Sun, &mut Visibility)>,
@@ -281,7 +282,16 @@ pub(super) fn follow_player(
     let dt = time.delta_secs().min(0.25);
     // Snap only after a far-away round restart, otherwise track smoothly.
     let snap = old_normal.dot(head) < 0.5;
-    let position_blend = if snap { 1.0 } else { 1.0 - (-dt * 14.0).exp() };
+    let rate = if *state.get() == crate::snake::GameState::Rewinding {
+        4.0
+    } else {
+        1.0
+    };
+    let position_blend = if snap {
+        1.0
+    } else {
+        1.0 - (-dt * 14.0 * rate).exp()
+    };
     let normal = old_normal.lerp(head, position_blend).normalize_or_zero();
     let normal = if normal.length_squared() > 0.5 {
         normal
@@ -301,7 +311,11 @@ pub(super) fn follow_player(
     let desired = Quat::from_rotation_arc(head, normal) * heading;
     let desired = (desired - normal * desired.dot(normal)).normalize_or_zero();
     let angle = normal.dot(up.cross(desired)).atan2(up.dot(desired));
-    let turn_blend = if snap { 1.0 } else { 1.0 - (-dt * 5.0).exp() };
+    let turn_blend = if snap {
+        1.0
+    } else {
+        1.0 - (-dt * 5.0 * rate).exp()
+    };
     let up = Quat::from_axis_angle(normal, angle * turn_blend) * up;
     rig.normal = normal;
     rig.up = up;

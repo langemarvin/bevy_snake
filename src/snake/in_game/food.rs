@@ -1,8 +1,5 @@
 use crate::snake::hud::PickupKind;
-use bevy::{
-    prelude::*,
-    time::{Fixed, Virtual},
-};
+use bevy::{prelude::*, time::Fixed};
 use rand::Rng;
 
 use super::{
@@ -292,7 +289,7 @@ pub(super) fn spawn_food(
 
 pub(super) fn animate_pending_food(
     mut commands: Commands,
-    time: Res<Time<Virtual>>,
+    time: Res<Time<Fixed>>,
     mut drops: Query<(Entity, &mut PendingFood, &mut Transform)>,
 ) {
     for (entity, mut drop, mut transform) in &mut drops {
