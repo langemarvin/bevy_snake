@@ -72,6 +72,7 @@ pub fn spawn_planet(
                 core: sun.clone(),
                 halo: halo.clone(),
                 opacity: 1.0,
+                applied_opacity: 1.0,
             },
             Transform::from_translation(sun_direction() * SUN_DISTANCE),
             Visibility::default(),
@@ -97,6 +98,7 @@ pub(super) struct Sun {
     core: Handle<StandardMaterial>,
     halo: Handle<StandardMaterial>,
     opacity: f32,
+    applied_opacity: f32,
 }
 
 fn planet_mesh() -> Mesh {
@@ -263,6 +265,10 @@ pub(super) fn follow_player(
     } else {
         Visibility::Visible
     };
+    if (opacity - sun.applied_opacity).abs() < 0.0005 {
+        return;
+    }
+    sun.applied_opacity = opacity;
     if let Some(mut core) = materials.get_mut(&sun.core) {
         core.base_color = Color::srgba(1.0, 0.80, 0.28, opacity);
         core.emissive = LinearRgba::rgb(260.0 * opacity, 120.0 * opacity, 18.0 * opacity);

@@ -48,18 +48,19 @@ pub fn setup(mut commands: Commands) {
         Transform::from_translation(in_game::planet::sun_direction() * 8.0)
             .looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    // A weak cool directional moonlight illuminates the opposite hemisphere.
-    // No camera-relative light or extra point lights: the moon stays fixed
-    // in the world and the sun remains the sole strong light source.
+    // WebGL2 supports only one DirectionalLight in this Bevy build.
+    // Use a single distant, fixed, cool PointLight to mimic moonlight
+    // without replacing the sun or adding camera-relative lights.
     commands.spawn((
-        DirectionalLight {
+        PointLight {
             color: Color::srgb(0.68, 0.80, 1.0),
-            illuminance: 520.0,
+            intensity: 220_000.0,
+            range: 18.0,
+            radius: 0.3,
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_translation(-in_game::planet::sun_direction() * 8.0)
-            .looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_translation(-in_game::planet::sun_direction() * 8.0),
     ));
 }
 

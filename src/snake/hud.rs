@@ -105,6 +105,9 @@ pub(crate) fn update_counts(
     mut apples: Single<&mut Text, (With<AppleCount>, Without<HeartCount>)>,
     mut hearts: Single<&mut Text, (With<HeartCount>, Without<AppleCount>)>,
 ) {
+    if !score.is_changed() {
+        return;
+    }
     ***apples = score.score.to_string();
     ***hearts = score.hearts.to_string();
 }

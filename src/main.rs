@@ -34,7 +34,8 @@ fn main() {
                 hud::start_pickup_flights,
                 hud::animate_pickup_flights,
             )
-                .chain(),
+                .chain()
+                .after(bevy::transform::TransformSystems::Propagate),
         )
         .add_systems(
             OnEnter(GameState::Rewinding),
