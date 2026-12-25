@@ -41,7 +41,7 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                 color.clone(),
             ));
             parent.spawn((
-                TextSpan::new("Press SPACE to resume.."),
+                TextSpan::new("Press SPACE or tap to resume"),
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(22.0),

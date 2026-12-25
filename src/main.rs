@@ -4,8 +4,8 @@ mod snake;
 use bevy::window::WindowResolution;
 use bevy::{prelude::*, render::renderer::RenderDevice, window::PrimaryWindow};
 use snake::{
-    game_over::GameOverPlugin, handle_core_input, in_game::InGamePlugin, pause::PausePlugin, setup,
-    update_scoreboard_text, GameState, Scoreboard,
+    game_over::GameOverPlugin, handle_core_input, hud, in_game::InGamePlugin, pause::PausePlugin,
+    setup, GameState, Scoreboard,
 };
 
 fn main() {
@@ -15,6 +15,7 @@ fn main() {
         primary_window: Some(Window {
             resolution: WindowResolution::default().with_scale_factor_override(1.),
             canvas: Some("#bevy_snake".to_string()),
+            fit_canvas_to_parent: true,
             ..default()
         }),
         ..default()
@@ -23,9 +24,24 @@ fn main() {
     app.add_plugins(DefaultPlugins);
     app.add_plugins((InGamePlugin, PausePlugin, GameOverPlugin))
         .init_resource::<Scoreboard>()
-        .add_systems(Startup, (setup, adjust_window_size))
-        .add_systems(PreUpdate, handle_touch_input)
-        .add_systems(PostUpdate, update_scoreboard_text)
+        .add_message::<hud::PickupCollected>()
+        .add_systems(Startup, (setup, adjust_window_size, hud::setup_hud))
+        .add_systems(Update, handle_touch_start)
+        .add_systems(
+            PostUpdate,
+            (
+                hud::update_counts,
+                hud::start_pickup_flights,
+                hud::animate_pickup_flights,
+            )
+                .chain()
+                .after(bevy::transform::TransformSystems::Propagate),
+        )
+        .add_systems(
+            OnEnter(GameState::Rewinding),
+            (hud::clear_flights, hud::show_rewind),
+        )
+        .add_systems(OnExit(GameState::Rewinding), hud::hide_rewind)
         .add_systems(Update, handle_core_input)
         .init_state::<GameState>();
     app.run();
@@ -42,17 +58,16 @@ fn adjust_window_size(
     info!("Resolved max display size: {}", max_window_size);
 }
 
-fn handle_touch_input(
-    window: Single<&Window, With<PrimaryWindow>>,
+// Phones do not have a Space key: a tap starts or resumes a round.
+// Steering reads the actual touch positions in the fixed game update.
+fn handle_touch_start(
     touches: Res<Touches>,
-    mut inputs: ResMut<ButtonInput<KeyCode>>,
+    state: Res<State<GameState>>,
+    mut next_state: ResMut<NextState<GameState>>,
 ) {
-    let touch_x_threshold = window.width() / 2.;
-    if let Some(touch) = touches.iter().next() {
-        if touch.position().x > touch_x_threshold {
-            inputs.press(KeyCode::ArrowRight);
-        } else {
-            inputs.press(KeyCode::ArrowLeft);
-        }
+    if matches!(*state.get(), GameState::Pause | GameState::GameOver)
+        && touches.iter_just_pressed().next().is_some()
+    {
+        next_state.set(GameState::InGame);
     }
 }

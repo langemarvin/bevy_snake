@@ -1,4 +1,5 @@
 pub mod game_over;
+pub mod hud;
 pub mod in_game;
 pub mod pause;
 
@@ -6,7 +7,9 @@ pub mod pause;
 use bevy::app::AppExit;
 use bevy::{
     camera::ScalingMode,
+    core_pipeline::tonemapping::Tonemapping,
     input::{keyboard::KeyboardInput, ButtonState},
+    post_process::bloom::{Bloom, BloomPrefilter},
     prelude::*,
     ui::IsDefaultUiCamera,
 };
@@ -17,80 +20,55 @@ pub enum GameState {
     #[default]
     Pause,
     GameOver,
+    Rewinding,
 }
 
 #[derive(Debug, Default, Clone, Resource)]
 pub struct Scoreboard {
-    score: u32,
+    pub(crate) score: u32,
+    pub(crate) hearts: u32,
 }
-#[derive(Debug, Default, Clone, Component)]
-pub struct Score;
-
-pub fn update_scoreboard_text(
-    scoreboard: Res<Scoreboard>,
-    mut score_text: Single<&mut TextSpan, With<Score>>,
-) {
-    ***score_text = format!("{}", scoreboard.score);
+impl Scoreboard {
+    pub(crate) fn final_score(&self) -> u32 {
+        self.score
+    }
 }
 
-pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    // Ui
-    commands.spawn((
-        Camera {
-            order: 1,
-            ..Default::default()
-        },
-        Camera2d,
-        IsDefaultUiCamera,
-    ));
-    // Keep the entire arena in an orthographic overhead view. The slight tilt
-    // reveals height without changing the controls or the XY playfield.
-    commands.insert_resource(ClearColor(Color::srgb(0.022, 0.045, 0.065)));
+pub fn setup(mut commands: Commands) {
+    // Close overhead view; the camera follows the head and gradually
+    // rotates with the snake's heading during gameplay.
+    commands.insert_resource(ClearColor(Color::srgb(0.018, 0.028, 0.060)));
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.79, 0.88, 1.0),
-        brightness: 180.0,
+        // Faint night-sky fill means even a new moon never makes the ground black.
+        color: Color::srgb(0.56, 0.71, 1.0),
+        brightness: 55.0,
         ..default()
     });
+    spawn_game_camera(&mut commands);
     commands.spawn((
-        Camera3d::default(),
-        Transform::from_xyz(0.0, -3.4, 12.0).looking_at(Vec3::ZERO, Vec3::Y),
-        Projection::Orthographic(OrthographicProjection {
-            scaling_mode: ScalingMode::AutoMin {
-                min_width: 9.3,
-                min_height: 8.6,
-            },
-            ..OrthographicProjection::default_3d()
-        }),
-    ));
-    commands.spawn((
+        in_game::planet::CelestialRole::SunLight,
         DirectionalLight {
             illuminance: 12_000.0,
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_xyz(-3.0, 4.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_translation(in_game::planet::OrbitClock::default().sun_position())
+            .looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    // Scoreboard
-    let font = TextFont {
-        font: asset_server.load::<Font>("fonts/FiraSans-Bold.ttf").into(),
-        font_size: FontSize::Px(30.0),
-        ..default()
-    };
-    let color = TextColor(Color::srgb(0.9, 0.8, 0.9));
-
-    commands
-        .spawn((
-            Text::new("Score: "),
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(5.0),
-                left: Val::Px(5.0),
-                ..default()
-            },
-            font.clone(),
-            color.clone(),
-        ))
-        .with_child((TextSpan::default(), Score, font, color));
+    // WebGL2 supports only one DirectionalLight. The moon carries a
+    // weak cool PointLight along its actual orbit instead.
+    commands.spawn((
+        in_game::planet::CelestialRole::MoonLight,
+        PointLight {
+            color: Color::srgb(0.68, 0.80, 1.0),
+            intensity: 160_000.0,
+            range: 16.0,
+            radius: 0.3,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_translation(in_game::planet::OrbitClock::default().moon_position()),
+    ));
 }
 
 /// Sends the AppExit message whenever the "esc" key is pressed.
@@ -100,6 +78,15 @@ pub fn handle_core_input(
     mut keyboard_input: MessageReader<KeyboardInput>,
     #[cfg(not(target_arch = "wasm32"))] mut app_exit: MessageWriter<AppExit>,
 ) {
+    // A fatal fixed tick can request a transition before the state schedule runs.
+    // Do not let Escape overwrite it and strand the rewind in Pause.
+    if matches!(
+        *next_state,
+        NextState::Pending(GameState::Rewinding | GameState::GameOver)
+    ) {
+        keyboard_input.clear();
+        return;
+    }
     for event in keyboard_input.read() {
         let key_code = event.key_code;
         if event.state == ButtonState::Pressed {
@@ -110,6 +97,7 @@ pub fn handle_core_input(
                         return;
                     }
                 }
+                GameState::Rewinding => {}
                 _ => {
                     if key_code == KeyCode::Escape {
                         #[cfg(not(target_arch = "wasm32"))]
@@ -122,5 +110,75 @@ pub fn handle_core_input(
                 }
             }
         }
+    }
+}
+
+fn spawn_game_camera(commands: &mut Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        // Render HUD and 3D scene via one native HDR camera. A second,
+        // non-HDR UI camera sharing the window can overwrite the bloom
+        // render target with a black frame.
+        IsDefaultUiCamera,
+        // Built-in HDR post-processing: only highlights contribute to
+        // bloom, so terrain and the HUD stay crisp.
+        Tonemapping::TonyMcMapface,
+        Bloom {
+            intensity: 0.18,
+            low_frequency_boost: 0.55,
+            max_mip_dimension: 256,
+            prefilter: BloomPrefilter {
+                threshold: 1.0,
+                threshold_softness: 0.35,
+            },
+            ..Bloom::OLD_SCHOOL
+        },
+        Transform::from_translation(
+            Vec3::Z * (in_game::planet::GLOBE_RADIUS + 3.1) - Vec3::X * 1.8,
+        )
+        .looking_at(
+            Vec3::Z * in_game::planet::GLOBE_RADIUS + Vec3::X * 0.18,
+            Vec3::X,
+        ),
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::AutoMin {
+                min_width: 3.45,
+                min_height: 3.45,
+            },
+            ..OrthographicProjection::default_3d()
+        }),
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_score_counts_only_apples() {
+        let mut score = Scoreboard {
+            score: 23,
+            hearts: 2,
+        };
+        assert_eq!(score.final_score(), 23);
+        score.hearts -= 1;
+        assert_eq!(score.final_score(), 23);
+        score.hearts = 0;
+        assert_eq!(score.final_score(), 23);
+    }
+
+    #[test]
+    fn hud_and_bloom_share_one_native_camera() {
+        let mut app = App::new();
+        app.add_systems(Startup, |mut commands: Commands| {
+            spawn_game_camera(&mut commands)
+        });
+        app.update();
+        let world = app.world_mut();
+        let mut camera = world.query_filtered::<Entity, With<Camera>>();
+        assert_eq!(camera.iter(world).count(), 1);
+        let mut hdr_ui_camera = world
+            .query_filtered::<Entity, (With<Camera3d>, With<Bloom>, With<IsDefaultUiCamera>)>();
+        assert_eq!(hdr_ui_camera.iter(world).count(), 1);
     }
 }
